@@ -1,0 +1,286 @@
+# name: test/sql/bharatdb_word_order.test
+# description: Natural word order (verb last) in every language, and free word order in Sanskrit
+# group: [sql]
+
+require bharatdb
+
+# ---------------------------------------------------------------------------
+# Hindi the way it is spoken: the verb comes last, "से" and "में" follow the noun
+# ---------------------------------------------------------------------------
+statement ok
+कर्मचारी तालिका बनाओ (क्रमांक पूर्णांक, नाम पाठ, विभाग पाठ, वेतन पूर्णांक, जन्म दिनांक)
+
+statement ok
+कर्मचारी में मान (१, 'राम', 'लेखा', ५००००, रिक्त), (२, 'सीता', 'तकनीक', ९००००, '1990-01-01'), (३, 'गीता', 'तकनीक', ७००००, रिक्त) प्रवेश करो
+
+query TI
+कर्मचारी से नाम, वेतन चुनो जहाँ वेतन > ६०००० है क्रमानुसार वेतन अवरोही
+----
+सीता	90000
+गीता	70000
+
+# "of the employees"
+query T
+कर्मचारी के नाम चुनो जहाँ क्रमांक = १
+----
+राम
+
+# no columns named: all of them
+query ITTIT
+कर्मचारी से चुनो जहाँ जन्म रिक्त नहीं है
+----
+2	सीता	तकनीक	90000	1990-01-01
+
+query ITTIT
+कर्मचारी से सब चुनो जहाँ जन्म रिक्त है क्रमानुसार क्रमांक
+----
+1	राम	लेखा	50000	NULL
+3	गीता	तकनीक	70000	NULL
+
+query T
+कर्मचारी से नाम चुनो जहाँ विभाग ('लेखा', 'विधि') में है
+----
+राम
+
+query T
+कर्मचारी से नाम चुनो जहाँ नाम 'सी%' के जैसा नहीं है क्रमानुसार क्रमांक
+----
+राम
+गीता
+
+query T
+कर्मचारी से नाम चुनो जहाँ वेतन ६०००० और ८०००० के बीच है
+----
+गीता
+
+query TI
+कर्मचारी से विभाग, गणना(*) चुनो समूहानुसार विभाग क्रमानुसार विभाग
+----
+तकनीक	2
+लेखा	1
+
+statement ok
+कर्मचारी में वेतन = वेतन + १००० बदलो जहाँ नाम = 'राम'
+
+statement ok
+कर्मचारी से हटाओ जहाँ क्रमांक = ३
+
+# the order of SQL keeps working, in the same session
+query TI
+चुनो नाम, वेतन से कर्मचारी क्रम द्वारा क्रमांक
+----
+राम	51000
+सीता	90000
+
+# a query inside another statement
+statement ok
+धनी तालिका बनाओ यथा कर्मचारी से नाम चुनो जहाँ वेतन > ६००००
+
+statement ok
+प्रवेश में धनी कर्मचारी से नाम चुनो जहाँ वेतन < ६००००
+
+query T
+(धनी से नाम चुनो) संघ (कर्मचारी से नाम चुनो जहाँ क्रमांक (धनी से १ चुनो) में है) क्रमानुसार १
+----
+राम
+सीता
+
+query T
+तालिकाएँ दिखाओ
+----
+कर्मचारी
+धनी
+
+# removing a table is DROP, removing rows is DELETE
+statement ok
+धनी तालिका हटाओ
+
+query T
+तालिकाएँ दिखाओ
+----
+कर्मचारी
+
+# the names may be English
+query T
+SELECT bharatdb_translate('users से name, age चुनो जहाँ age > 30')
+----
+SELECT name, age FROM users WHERE age > 30
+
+# a column called प्रवेश, in a sentence that ends in प्रवेश करो
+query T
+SELECT bharatdb_translate('छात्र में (नाम, प्रवेश) मान (''क'', १) प्रवेश करो')
+----
+INSERT INTO छात्र (नाम, प्रवेश) VALUES ('क', 1)
+
+query T
+SELECT bharatdb_translate('कर्मचारी से नाम, वेतन चुनो जहाँ जन्म रिक्त नहीं है क्रमानुसार वेतन अवरोही सीमा ५')
+----
+SELECT नाम, वेतन FROM कर्मचारी WHERE जन्म IS NOT NULL ORDER BY वेतन DESC LIMIT 5
+
+# a syntax error still points into the sentence as it was written
+statement error
+कर्मचारी से नाम चुनो जहाँ वेतन >> > ५
+----
+BharatDB translated the query to this SQL:
+
+# ---------------------------------------------------------------------------
+# every language: the same six sentences, built from the keyword table
+# ---------------------------------------------------------------------------
+statement ok
+CREATE TEMP TABLE w AS SELECT language_code AS code, sql AS means, first(word ORDER BY word) AS word FROM bharatdb_keywords() WHERE builtin GROUP BY ALL
+
+statement ok
+CREATE TEMP MACRO k(lang, s) AS (SELECT word FROM w WHERE code = lang AND means = s)
+
+query I
+SELECT count(DISTINCT code) FROM w
+----
+11
+
+query T
+SELECT l FROM (SELECT DISTINCT code AS l FROM w)
+WHERE bharatdb_translate('T ' || k(l, 'FROM') || ' a, b ' || k(l, 'SELECT') || ' ' || k(l, 'WHERE') || ' c ' || k(l, 'NULL') || ' ' || k(l, 'NOT') || ' ' || k(l, 'IS')) IS DISTINCT FROM 'SELECT a, b FROM T WHERE c IS NOT NULL'
+   OR bharatdb_translate('T ' || k(l, 'IN') || ' ' || k(l, 'VALUES') || ' (1) ' || k(l, 'INSERT')) IS DISTINCT FROM 'INSERT INTO T VALUES (1)'
+   OR bharatdb_translate('T ' || k(l, 'IN') || ' a = 1 ' || k(l, 'UPDATE') || ' ' || k(l, 'WHERE') || ' b = 2') IS DISTINCT FROM 'UPDATE T SET a = 1 WHERE b = 2'
+   OR bharatdb_translate('T ' || k(l, 'FROM') || ' ' || k(l, 'DELETE') || ' ' || k(l, 'WHERE') || ' b = 2') IS DISTINCT FROM 'DELETE FROM T WHERE b = 2'
+   OR bharatdb_translate('T ' || k(l, 'TABLE') || ' ' || k(l, 'CREATE') || ' (a INT)') IS DISTINCT FROM 'CREATE TABLE T (a INT)'
+   OR bharatdb_translate('T ' || k(l, 'TABLE') || ' ' || k(l, 'DELETE')) IS DISTINCT FROM 'DROP TABLE T'
+----
+
+# spoken Tamil
+query T
+SELECT bharatdb_translate('பணியாளர் இருந்து பெயர் தேர்ந்தெடு')
+----
+SELECT பெயர் FROM பணியாளர்
+
+# ---------------------------------------------------------------------------
+# Sanskrit: the ending -तः marks the table, and the words may come in any order
+# ---------------------------------------------------------------------------
+statement ok
+रचय सारणी जनाः (क्रमांक पूर्णाङ्कः, नाम पाठः, विभाग पाठः, आयु पूर्णाङ्कः)
+
+statement ok
+निवेशय अन्तर्गतम् जनाः मूल्यानि (१, 'रामः', 'लेखा', २८), (२, 'सीता', 'तन्त्र', ३५), (३, 'गीता', 'तन्त्र', ४२), (४, 'कृष्णः', 'लेखा', ५१)
+
+query T nosort sanskrit
+जनाःतः नाम चिनु यत्र आयु > ३०
+----
+सीता
+गीता
+कृष्णः
+
+query T nosort sanskrit
+यत्र आयु > ३० चिनु नाम जनाःतः
+----
+सीता
+गीता
+कृष्णः
+
+query T nosort sanskrit
+चिनु जनाःतः यत्र आयु > ३० नाम
+----
+सीता
+गीता
+कृष्णः
+
+query T nosort sanskrit
+नाम यत्र आयु > ३० जनाःतः चिनु
+----
+सीता
+गीता
+कृष्णः
+
+query T nosort sanskrit
+यत्र आयु > ३० नाम चिनु जनाःतः
+----
+सीता
+गीता
+कृष्णः
+
+query T
+क्रमेण आयु अवरोहि नाम चिनु सीमा २ जनाःतः यत्र आयु > ३०
+----
+कृष्णः
+गीता
+
+# the columns may be said in two places
+query IT
+सीमा २ जनाःतः आयु चिनु क्रमेण आयु अवरोहि नाम यत्र आयु > ३०
+----
+51	कृष्णः
+42	गीता
+
+# nothing to select is everything
+query ITTI
+जनाःतः चिनु यत्र क्रमांक = १
+----
+1	रामः	लेखा	28
+
+query ITTI
+चिनु सर्वम् जनाःतः यत्र नाम इव 'सी%'
+----
+2	सीता	तन्त्र	35
+
+query TI
+वर्गशः विभाग जनाःतः विभाग, गणना(*) चिनु क्रमेण विभाग
+----
+तन्त्र	2
+लेखा	2
+
+query T
+SELECT bharatdb_translate('वर्गशः विभाग येषु गणना(*) > १ कर्मचारीतः विभाग, गणना(*) इति सङ्ख्या चिनु')
+----
+SELECT विभाग, count(*) AS सङ्ख्या FROM कर्मचारी GROUP BY विभाग HAVING count(*) > 1
+
+query T
+SELECT bharatdb_translate('नाम चिनु कर्मचारीतः इति क वाम योजय विभागतः इति व उपरि क.विभाग = व.नाम यत्र क.आयु > ३०')
+----
+SELECT नाम FROM कर्मचारी AS क LEFT JOIN विभाग AS व ON क.विभाग = व.नाम WHERE क.आयु > 30
+
+# in a sub-query, and inside another statement
+query T
+SELECT bharatdb_translate('नाम चिनु यत्र क्रमांक अन्तर्गतम् (ग्राहकतः क्रमांक चिनु) कर्मचारीतः')
+----
+SELECT नाम FROM कर्मचारी WHERE क्रमांक IN (SELECT क्रमांक FROM ग्राहक)
+
+query T
+SELECT bharatdb_translate('रचय सारणी वृद्धाः इति नाम कर्मचारीतः यत्र आयु > ४० चिनु')
+----
+CREATE TABLE वृद्धाः AS SELECT नाम FROM कर्मचारी WHERE आयु > 40
+
+# the table given with a word of its own: the two fixed orders
+query T
+SELECT bharatdb_translate('चिनु नाम सकाशात् कर्मचारी यत्र आयु > ३०')
+----
+SELECT नाम FROM कर्मचारी WHERE आयु > 30
+
+query T
+SELECT bharatdb_translate('कर्मचारी सकाशात् नाम चिनु यत्र आयु शून्यम् न अस्ति')
+----
+SELECT नाम FROM कर्मचारी WHERE आयु IS NOT NULL
+
+# -तः only means something next to a Sanskrit verb
+query T
+SELECT bharatdb_translate('चुनो अतः से t')
+----
+SELECT अतः FROM t
+
+# ---------------------------------------------------------------------------
+# what must not change
+# ---------------------------------------------------------------------------
+# SQL that starts in English is never touched, whatever follows
+query T
+SELECT bharatdb_translate('SELECT "चुनो" FROM t WHERE से = ''चुनो''')
+----
+SELECT "चुनो" FROM t WHERE से = 'चुनो'
+
+query T
+SELECT bharatdb_translate('INSERT INTO t SELECT x FROM चुनो')
+----
+INSERT INTO t SELECT x FROM चुनो
+
+# layout and comments survive when no word has to move
+query T
+SELECT bharatdb_translate('चुनो  नाम /* कौन */ से   कर्मचारी')
+----
+SELECT  नाम /* कौन */ FROM   कर्मचारी

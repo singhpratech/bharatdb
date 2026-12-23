@@ -4,20 +4,19 @@
 
 BharatDB is a [DuckDB](https://duckdb.org) extension. Load it and SQL can be written with Hindi,
 Marathi, Sanskrit, Punjabi, Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam or Odia keywords,
-each in its own script, with native digits:
+each in its own script, with native digits - and in the word order of the language, verb last:
 
 ```sql
 LOAD bharatdb;
 
-बनाओ तालिका कर्मचारी (आईडी पूर्णांक प्राथमिक कुंजी, नाम पाठ, विभाग पाठ, वेतन दशमलव(10,2));
+कर्मचारी तालिका बनाओ (आईडी पूर्णांक प्राथमिक कुंजी, नाम पाठ, विभाग पाठ, वेतन दशमलव(10,2));
 
-डालो में कर्मचारी मान (१, 'राम', 'बिक्री', ५००००), (२, 'सीता', 'तकनीक', ७५०००), (३, 'मोहन', 'तकनीक', ६००००);
+कर्मचारी में मान (१, 'राम', 'बिक्री', ५००००), (२, 'सीता', 'तकनीक', ७५०००), (३, 'मोहन', 'तकनीक', ६००००) प्रवेश करो;
 
-चुनो विभाग, गिनती(*) उर्फ कुल, औसत(वेतन) उर्फ औसत_वेतन
-से कर्मचारी
+कर्मचारी से विभाग, गिनती(*) उर्फ कुल, औसत(वेतन) उर्फ औसत_वेतन चुनो
 जहाँ वेतन > ४००००
-समूह द्वारा विभाग
-क्रम द्वारा औसत_वेतन घटते;
+समूहानुसार विभाग
+क्रमानुसार औसत_वेतन घटते;
 ```
 
 ```
@@ -27,6 +26,14 @@ LOAD bharatdb;
 │ तकनीक   │     2 │  67500.0 │
 │ बिक्री    │     1 │  50000.0 │
 └─────────┴───────┴──────────┘
+```
+
+In Sanskrit, where the ending of a word says what it does, the words may come in any order:
+
+```sql
+कर्मचारीतः नाम चिनु यत्र वेतन > ५५०००;      -- from-employees name select where ...
+यत्र वेतन > ५५००० चिनु नाम कर्मचारीतः;      -- the same query
+नाम यत्र वेतन > ५५००० कर्मचारीतः चिनु;      -- the same query
 ```
 
 Built for **DuckDB v2.0.1** (the current release). Ordinary SQL keeps working exactly as before.
@@ -66,8 +73,58 @@ SELECT word, sql, rule FROM bharatdb_keywords() WHERE language_code = 'ta';
 
 ## How it reads a query
 
-BharatDB changes the **words**, not the **grammar**. The word order stays the order of SQL, so
-anything DuckDB can express can be written, and everything learned here carries over to SQL:
+A statement can be written in two word orders, and both mean the same.
+
+### The order of the language
+
+Indian languages put the verb at the end and words like *from* and *in* behind the noun. So does
+BharatDB:
+
+| Hindi | SQL |
+|---|---|
+| `कर्मचारी से नाम, वेतन चुनो` | `SELECT नाम, वेतन FROM कर्मचारी` |
+| `कर्मचारी के नाम चुनो` | `SELECT नाम FROM कर्मचारी` |
+| `कर्मचारी से चुनो` · `कर्मचारी से सब चुनो` | `SELECT * FROM कर्मचारी` |
+| `… चुनो जहाँ वेतन > ५०००० है` | `… WHERE वेतन > 50000` |
+| `जन्म रिक्त है` · `जन्म रिक्त नहीं है` | `जन्म IS NULL` · `जन्म IS NOT NULL` |
+| `विभाग ('लेखा', 'विधि') में है` · `… में नहीं है` | `विभाग IN ('लेखा', 'विधि')` · `… NOT IN …` |
+| `नाम 'रा%' के जैसा है` | `नाम LIKE 'रा%'` |
+| `वेतन १ और ९ के बीच है` | `वेतन BETWEEN 1 AND 9` |
+| `… समूहानुसार विभाग क्रमानुसार वेतन अवरोही सीमा ५` | `… GROUP BY विभाग ORDER BY वेतन DESC LIMIT 5` |
+| `कर्मचारी में मान (१, 'राम') प्रवेश करो` | `INSERT INTO कर्मचारी VALUES (1, 'राम')` |
+| `कर्मचारी में वेतन = ६०००० बदलो जहाँ नाम = 'राम'` | `UPDATE कर्मचारी SET वेतन = 60000 WHERE नाम = 'राम'` |
+| `कर्मचारी से हटाओ जहाँ आईडी = ३` | `DELETE FROM कर्मचारी WHERE आईडी = 3` |
+| `कर्मचारी तालिका बनाओ (नाम पाठ, आयु पूर्णांक)` | `CREATE TABLE कर्मचारी (नाम VARCHAR, आयु INTEGER)` |
+| `धनी तालिका बनाओ यथा कर्मचारी से नाम चुनो जहाँ …` | `CREATE TABLE धनी AS SELECT नाम FROM कर्मचारी WHERE …` |
+| `कर्मचारी तालिका हटाओ` | `DROP TABLE कर्मचारी` |
+| `तालिकाएँ दिखाओ` · `कर्मचारी का वर्णन करो` | `SHOW TABLES` · `DESCRIBE कर्मचारी` |
+
+The same sentence shapes work in all eleven languages, each with its own words:
+`பணியாளர் இருந்து பெயர் தேர்ந்தெடு` is `SELECT பெயர் FROM பணியாளர்`. Polite fillers such as `करो` /
+`करें` (`करा`, `કરો`, `করো`, `செய்`, `చేయి`, `ಮಾಡು`, `ചെയ്യുക`, `କର`, `कुरु`) are understood and left out.
+
+### Sanskrit: any order
+
+Sanskrit marks the role of a word with its ending, so the sentence survives any shuffling. BharatDB
+uses the ending **`-तः`** (*from*, as in ग्रामतः "from the village") for the table of a query. Once a
+table carries it, the parts of the query may come in any order:
+
+```sql
+कर्मचारीतः नाम चिनु यत्र आयु > ३०;
+यत्र आयु > ३० चिनु नाम कर्मचारीतः;
+चिनु कर्मचारीतः यत्र आयु > ३० नाम;
+क्रमेण आयु अवरोहि नाम चिनु सीमा २ कर्मचारीतः यत्र आयु > ३०;
+```
+
+The parts are: the verb (`चिनु`), the table (`…तः`), each clause behind its own word - `यत्र`
+(where), `वर्गशः` (group by), `येषु` (having), `क्रमेण` (order by), `सीमा` (limit), `त्यक्त्वा` (offset) -
+and whatever is left over, which is what to select (nothing left over means everything). What cannot
+be shuffled is the inside of an expression: `आयु > ३०` is not `३० > आयु` in any language.
+
+### The order of SQL
+
+Every statement can also be written word for word in SQL's order, which makes everything DuckDB
+can express available, and carries over to SQL directly:
 
 | Hindi | SQL |
 |---|---|
@@ -77,12 +134,16 @@ anything DuckDB can express can be written, and everything learned here carries 
 | `बायाँ जोड़ो … पर …` | `LEFT JOIN … ON …` |
 | `x है नहीं रिक्त`, `x में (१, २)`, `x बीच १ और ९`, `x जैसा 'रा%'` | `x IS NOT NULL`, `x IN (1, 2)`, `x BETWEEN 1 AND 9`, `x LIKE 'रा%'` |
 | `दशा जब … तब … अन्यथा … अंत` | `CASE WHEN … THEN … ELSE … END` |
-| `डालो में t मान (…)` | `INSERT INTO t VALUES (…)` |
+| `प्रवेश में t मान (…)` | `INSERT INTO t VALUES (…)` |
 | `बदलो t रखो x = १ जहाँ …` | `UPDATE t SET x = 1 WHERE …` |
 | `हटाओ से t जहाँ …` | `DELETE FROM t WHERE …` |
 | `बनाओ तालिका t (नाम पाठ, आयु पूर्णांक)` | `CREATE TABLE t (नाम VARCHAR, आयु INTEGER)` |
 | `गिनती(*)`, `योग(x)`, `औसत(x)`, `अधिकतम(x)`, `न्यूनतम(x)` | `count(*)`, `sum(x)`, `avg(x)`, `max(x)`, `min(x)` |
 | `दिखाओ तालिकाएँ`, `वर्णन t`, `समझाओ चुनो …` | `SHOW TABLES`, `DESCRIBE t`, `EXPLAIN SELECT …` |
+
+A statement that starts with its verb is read in SQL's order; one that starts with a name is read
+in the order of the language. Joins, window functions and the rest of SQL's longer constructions
+are written in SQL's order (a natural-order query can still sit inside them, in brackets).
 
 Also understood:
 
@@ -94,8 +155,8 @@ Also understood:
 To see what a query becomes:
 
 ```sql
-SELECT bharatdb_translate('चुनो नाम से कर्मचारी जहाँ वेतन > ५०००० सीमा ५');
--- SELECT नाम FROM कर्मचारी WHERE वेतन > 50000 LIMIT 5
+SELECT bharatdb_translate('कर्मचारी से नाम चुनो जहाँ जन्म रिक्त नहीं है सीमा ५');
+-- SELECT नाम FROM कर्मचारी WHERE जन्म IS NOT NULL LIMIT 5
 ```
 
 ### Your names stay your names
@@ -104,9 +165,10 @@ Tables and columns in Indian languages are common, and many good column names ar
 in translation (`समय` is *time*, `गिनती` is *count*, `क्रम` is *order*). BharatDB is careful not to
 take those words away from you:
 
-1. **A statement is only rewritten when its first word is in an Indian script.** A statement that
-   starts with `SELECT`, `INSERT`, `WITH` … is passed to DuckDB untouched, whatever it contains.
-   Loading BharatDB cannot change the meaning of existing SQL.
+1. **A statement is only rewritten when it is written with native keywords**: its first word is in
+   an Indian script, or it starts with a name and a native verb follows (`users से name चुनो`).
+   A statement that starts with `SELECT`, `INSERT`, `WITH` … is passed to DuckDB untouched,
+   whatever it contains. Loading BharatDB cannot change the meaning of existing SQL.
 2. **Strings, quoted identifiers and comments are never touched.**
 3. **Most nouns are keywords only where SQL expects that keyword:**
 
@@ -114,6 +176,7 @@ take those words away from you:
    |---|---|---|
    | functions, `VALUES` | `गिनती`, `योग`, `औसत`, `मान` | when followed by `(` |
    | `GROUP` / `ORDER` / `PARTITION` | `समूह`, `क्रम`, `विभाजन` | when followed by `द्वारा` (BY) |
+   | `INSERT` | `प्रवेश` | when followed by `में` and a table name |
    | data types | `पाठ`, `समय`, `दिनांक`, `पूर्णांक` | in a column definition, after `::`, in `CAST(… AS …)` |
    | objects | `तालिका`, `दृश्य`, `स्तंभ` | after `बनाओ`, `गिराओ`, `सुधारो` … |
    | statement verbs | `दिखाओ`, `वर्णन`, `बनाओ`, `आरंभ` | as the first word of a statement |
@@ -160,7 +223,8 @@ Custom keywords last until the database is closed, and apply to all connections 
 SELECT bharatdb_add_keyword('खोजो', 'SELECT');
 SELECT bharatdb_add_keyword('क्रमानुसार', 'ORDER BY');        -- one word for two
 SELECT bharatdb_add_keyword('जोड़फल', 'sum', 'before_paren');  -- rule: always, before_paren,
-                                                              -- before_by, type_name, at_start, object
+                                                              -- before_by, before_into, type_name,
+                                                              -- at_start, object
 खोजो जोड़फल(वेतन) से कर्मचारी;
 ```
 
@@ -220,8 +284,9 @@ for words that would mean two things.
 DuckDB lets an extension offer a *parser override*. BharatDB's override
 
 1. splits the text into words, strings, quoted identifiers, comments and punctuation,
-2. for statements that start with a native-script word, replaces the words that are keywords in
-   their context ([`src/bharatdb_translator.cpp`](src/bharatdb_translator.cpp)),
+2. for statements written with native keywords, first brings a sentence in the order of the
+   language into SQL's order, then replaces the words that are keywords in their context
+   ([`src/bharatdb_translator.cpp`](src/bharatdb_translator.cpp)),
 3. hands the resulting SQL text to DuckDB's own parser.
 
 Queries without native keywords are declined after step 1, and DuckDB parses them as usual. There is
@@ -234,7 +299,12 @@ normally"). `SET allow_parser_override_extension = 'default'` turns BharatDB off
 
 ## Limits
 
-* The grammar is SQL's: Indian languages put the verb last, BharatDB does not.
+* Word order is understood for the sentence shapes listed above, not for free prose. Words are
+  not inflected: write `कर्मचारी से`, not `कर्मचारियों से`, unless that is the table's name. The one
+  ending that is understood is Sanskrit's `-तः`.
+* The inside of an expression keeps the order of arithmetic (`वेतन > ५००००`).
+* When words have to change places the statement is written out anew: comments inside it are
+  dropped and its spacing is not kept. Statements in SQL's order keep both.
 * Error messages other than the translation note are in English.
 * Text inside quotes is data: `'४२'::पूर्णांक` fails just like `'forty-two'::INTEGER`. Write `४२`.
 * A statement that starts with an English keyword is not rewritten, so `EXPLAIN चुनो …` or

@@ -11,7 +11,9 @@
 //   * a word is a single token: use '_' to glue a phrase together (never a space)
 //   * SQL written in lower case ("count") is a function name
 //   * the SQL side may hold two keywords ("ORDER BY") when one native word says both
-//   * BharatDB keeps the SQL word order. Only the words change, not the grammar.
+//   * an empty SQL side marks a filler word: it is dropped ("करो" in "प्रवेश करो")
+//   * word order is not decided here: bharatdb_translator.cpp accepts both the order of SQL
+//     ("चुनो नाम से कर्मचारी") and the natural, verb-last order ("कर्मचारी से नाम चुनो")
 //   * languages that share a script (Hindi / Marathi / Sanskrit) share one dictionary,
 //     so a word must never mean two different things in two of them
 //     (test/sql/bharatdb_keywords.test checks this)
@@ -35,6 +37,10 @@ struct RawKeyword {
 // हिन्दी - Hindi (Devanagari)
 //===--------------------------------------------------------------------===//
 const RawKeyword HINDI[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "करो|करें|कीजिए"},
+    // "of": the table of a query ("कर्मचारी के नाम चुनो"); left out in "के बीच", "के जैसा", "के भीतर"
+    {"OF", "का|के|की"},
     // query
     {"SELECT", "चुनो|चुनें|चुनिए"},
     {"FROM", "से"},
@@ -49,6 +55,9 @@ const RawKeyword HINDI[] = {
     {"ORDER", "क्रम"},
     {"PARTITION", "विभाजन"},
     {"BY", "द्वारा"},
+    // one word for two: "in order of", "grouped by"
+    {"ORDER BY", "क्रमानुसार"},
+    {"GROUP BY", "समूहानुसार|वर्गानुसार"},
     {"HAVING", "जिनमें|जिसमें"},
     {"ASC", "आरोही|बढ़ते"},
     {"DESC", "अवरोही|घटते"},
@@ -90,7 +99,7 @@ const RawKeyword HINDI[] = {
     {"RECURSIVE", "पुनरावर्ती"},
     {"OVER", "ऊपर"},
     // data changes
-    {"INSERT", "डालो|डालें"},
+    {"INSERT", "प्रवेश"},
     {"VALUES", "मान|मूल्य"},
     {"UPDATE", "बदलो|बदलें|अद्यतन"},
     {"SET", "रखो|रखें"},
@@ -164,6 +173,8 @@ const RawKeyword HINDI[] = {
 // मराठी - Marathi (Devanagari)
 //===--------------------------------------------------------------------===//
 const RawKeyword MARATHI[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "करा"},
     {"SELECT", "निवडा|निवड"},
     {"FROM", "मधून|पासून|कडून"},
     {"WHERE", "जेथे|जिथे"},
@@ -242,6 +253,8 @@ const RawKeyword MARATHI[] = {
 // संस्कृतम् - Sanskrit (Devanagari)
 //===--------------------------------------------------------------------===//
 const RawKeyword SANSKRIT[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "कुरु"},
     {"SELECT", "चिनु|वृणु|चिनोतु"},
     {"FROM", "सकाशात्"},
     {"WHERE", "यत्र"},
@@ -323,6 +336,10 @@ const RawKeyword SANSKRIT[] = {
 // ਪੰਜਾਬੀ - Punjabi (Gurmukhi)
 //===--------------------------------------------------------------------===//
 const RawKeyword PUNJABI[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "ਕਰੋ"},
+    // "of": the table of a query; left out in front of "between", "like", "in"
+    {"OF", "ਦਾ|ਦੇ|ਦੀ"},
     {"SELECT", "ਚੁਣੋ"},
     {"FROM", "ਤੋਂ"},
     {"WHERE", "ਜਿੱਥੇ|ਜਿਥੇ"},
@@ -403,6 +420,8 @@ const RawKeyword PUNJABI[] = {
 // ગુજરાતી - Gujarati
 //===--------------------------------------------------------------------===//
 const RawKeyword GUJARATI[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "કરો"},
     {"SELECT", "પસંદ|પસંદ_કરો|ચૂંટો"},
     {"FROM", "માંથી|થી"},
     {"WHERE", "જ્યાં"},
@@ -482,6 +501,8 @@ const RawKeyword GUJARATI[] = {
 // বাংলা - Bengali
 //===--------------------------------------------------------------------===//
 const RawKeyword BENGALI[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "করো|করুন"},
     {"SELECT", "নির্বাচন|বাছো|বাছুন"},
     {"FROM", "থেকে|হতে"},
     {"WHERE", "যেখানে"},
@@ -561,6 +582,8 @@ const RawKeyword BENGALI[] = {
 // தமிழ் - Tamil
 //===--------------------------------------------------------------------===//
 const RawKeyword TAMIL[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "செய்|செய்க"},
     {"SELECT", "தேர்ந்தெடு|தேர்வு|தேர்வுசெய்"},
     {"FROM", "இருந்து|இலிருந்து"},
     {"WHERE", "எங்கே|எங்கு"},
@@ -640,6 +663,8 @@ const RawKeyword TAMIL[] = {
 // తెలుగు - Telugu
 //===--------------------------------------------------------------------===//
 const RawKeyword TELUGU[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "చేయి|చేయండి"},
     {"SELECT", "ఎంచుకో|ఎంచుకోండి|ఎంపిక"},
     {"FROM", "నుండి|నుంచి"},
     {"WHERE", "ఎక్కడ"},
@@ -719,6 +744,8 @@ const RawKeyword TELUGU[] = {
 // ಕನ್ನಡ - Kannada
 //===--------------------------------------------------------------------===//
 const RawKeyword KANNADA[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "ಮಾಡು|ಮಾಡಿ"},
     {"SELECT", "ಆಯ್ಕೆ|ಆಯ್ಕೆಮಾಡು|ಆರಿಸು"},
     {"FROM", "ಇಂದ|ನಿಂದ"},
     {"WHERE", "ಎಲ್ಲಿ"},
@@ -798,6 +825,8 @@ const RawKeyword KANNADA[] = {
 // മലയാളം - Malayalam
 //===--------------------------------------------------------------------===//
 const RawKeyword MALAYALAM[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "ചെയ്യുക|ചെയ്യൂ"},
     {"SELECT", "തിരഞ്ഞെടുക്കുക|തിരഞ്ഞെടുക്കൂ|തെരഞ്ഞെടുക്കുക"},
     {"FROM", "നിന്ന്|ഇൽനിന്ന്"},
     {"WHERE", "എവിടെ"},
@@ -877,6 +906,8 @@ const RawKeyword MALAYALAM[] = {
 // ଓଡ଼ିଆ - Odia
 //===--------------------------------------------------------------------===//
 const RawKeyword ODIA[] = {
+    // said for the sake of the sentence ("प्रवेश करो"), means nothing to SQL and is left out
+    {"", "କର|କରନ୍ତୁ"},
     {"SELECT", "ବାଛ|ବାଛନ୍ତୁ|ଚୟନ"},
     {"FROM", "ଠାରୁ|ରୁ"},
     {"WHERE", "ଯେଉଁଠି|ଯେଉଁଠାରେ"},
@@ -1011,6 +1042,9 @@ KeywordRule DefaultRuleFor(const string &sql) {
 	if (IsOneOf(sql, {"GROUP", "ORDER", "PARTITION"})) {
 		return KeywordRule::BEFORE_BY;
 	}
+	if (sql == "INSERT") {
+		return KeywordRule::BEFORE_INTO;
+	}
 	if (IsOneOf(sql, {"VALUES", "CAST"})) {
 		return KeywordRule::BEFORE_PAREN;
 	}
@@ -1063,6 +1097,8 @@ const char *RuleName(KeywordRule rule) {
 		return "before_paren";
 	case KeywordRule::BEFORE_BY:
 		return "before_by";
+	case KeywordRule::BEFORE_INTO:
+		return "before_into";
 	case KeywordRule::TYPE_NAME:
 		return "type_name";
 	case KeywordRule::AT_START:
@@ -1076,8 +1112,8 @@ const char *RuleName(KeywordRule rule) {
 
 bool TryParseRule(const string &name, KeywordRule &result) {
 	auto lower = StringUtil::Lower(name);
-	for (auto rule : {KeywordRule::ALWAYS, KeywordRule::BEFORE_PAREN, KeywordRule::BEFORE_BY, KeywordRule::TYPE_NAME,
-	                  KeywordRule::AT_START, KeywordRule::OBJECT}) {
+	for (auto rule : {KeywordRule::ALWAYS, KeywordRule::BEFORE_PAREN, KeywordRule::BEFORE_BY, KeywordRule::BEFORE_INTO,
+	                  KeywordRule::TYPE_NAME, KeywordRule::AT_START, KeywordRule::OBJECT}) {
 		if (lower == RuleName(rule)) {
 			result = rule;
 			return true;

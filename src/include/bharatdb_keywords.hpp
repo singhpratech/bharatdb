@@ -22,6 +22,8 @@ enum class KeywordRule : uint8_t {
 	BEFORE_PAREN,
 	//! Only when directly followed by BY - GROUP / ORDER / PARTITION (समूह द्वारा)
 	BEFORE_BY,
+	//! Only when followed by INTO and a table name, or by OR REPLACE - INSERT (प्रवेश में कर्मचारी ...)
+	BEFORE_INTO,
 	//! Only where a data type is expected - column definitions, "::" and CAST(.. AS ..)
 	TYPE_NAME,
 	//! Only as the first word of a statement, after EXPLAIN, or after "FROM (" - SHOW, DESCRIBE, CREATE ...

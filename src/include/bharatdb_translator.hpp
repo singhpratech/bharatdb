@@ -41,9 +41,10 @@ public:
 
 	//! Rewrite "query". Thread safe.
 	//!
-	//! A statement is only touched when its first word is written in a non-Latin script. Statements
-	//! that start with an English keyword are passed through untouched, so loading BharatDB can
-	//! never change what an existing SQL query means.
+	//! A statement is only touched when it is written with native keywords: its first word is in a
+	//! non-Latin script, or it starts with a name and a native verb follows ("users से name चुनो").
+	//! Statements that start with an English keyword are passed through untouched, so loading
+	//! BharatDB can never change what an existing SQL query means.
 	TranslateResult Translate(const string &query) const;
 
 	//! Add (or override) a keyword at runtime. Throws InvalidInputException on bad input.
@@ -60,6 +61,8 @@ public:
 	struct Candidate {
 		string sql;
 		KeywordRule rule;
+		//! Language code of the keyword ("custom" for one added at runtime)
+		string language;
 	};
 
 	struct Dictionary {

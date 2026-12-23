@@ -18,9 +18,13 @@ OUT=docs/KEYWORDS.md
 	echo "| always | everywhere - quote the word (\`\"...\"\`) to use it as a name |"
 	echo "| before_paren | only when followed by \`(\` |"
 	echo "| before_by | only when followed by the word for BY |"
+	echo "| before_into | only when followed by the word for INTO and a table name |"
 	echo "| type_name | only where a data type is expected |"
 	echo "| at_start | only as the first word of a statement |"
 	echo "| object | only after a verb such as CREATE, DROP, ALTER, SHOW |"
+	echo
+	echo "Two rows are not SQL: words with an empty SQL side are fillers (\`करो\` in \`प्रवेश करो\`) and are left out,"
+	echo "and \`OF\` (\`का\` / \`के\` / \`की\`) names the table of a query: \`कर्मचारी के नाम चुनो\`."
 	echo
 	"$DUCKDB" -no-agent -noheader -list -c "SELECT language_code || '|' || language || '|' || native_name || '|' || script FROM bharatdb_languages()" |
 	while IFS='|' read -r code language native script; do

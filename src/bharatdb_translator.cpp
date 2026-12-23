@@ -7,7 +7,9 @@
 //
 //   1. split the input into segments (words, strings, quoted identifiers, comments, ...)
 //   2. split the segments into statements
-//   3. in statements that start with a native-script word, replace the words that are keywords
+//   3. in statements that are written with native keywords
+//        a. bring sentences in natural word order (verb last) into SQL's order
+//        b. replace the words that are keywords where they stand
 //
 // Everything that is not a keyword is copied byte for byte, so identifiers, literals, comments
 // and formatting survive, and an error position in the rewritten SQL can be mapped back.
@@ -288,6 +290,10 @@ struct Token {
 	//! Whether the word was rewritten, and to what
 	bool rewritten = false;
 	string replacement;
+	//! Position in the statement as it was written (INVALID_INDEX for a token we added)
+	idx_t original_index = DConstants::INVALID_INDEX;
+	//! Written directly behind the previous token, without a space in between
+	bool glued = false;
 };
 
 bool IsPunctuation(const Token &token, const char *text) {
@@ -311,11 +317,53 @@ string LastWordUpper(const string &sql) {
 	return StringUtil::Upper(space == string::npos ? sql : sql.substr(space + 1));
 }
 
+//! The words an English SQL statement can start with. A statement that starts with one of them is
+//! ordinary SQL and is never touched.
+bool IsEnglishStatementStart(const string &word) {
+	static const char *const STARTERS[] = {
+	    "SELECT",   "WITH",     "FROM",       "VALUES",  "TABLE",   "INSERT",     "UPDATE",   "DELETE", "MERGE",
+	    "TRUNCATE", "CREATE",   "DROP",       "ALTER",   "COMMENT", "SHOW",       "DESCRIBE", "DESC",   "SUMMARIZE",
+	    "EXPLAIN",  "ANALYZE",  "VACUUM",     "CHECKPOINT", "FORCE", "PRAGMA",    "SET",      "RESET",  "CALL",
+	    "LOAD",     "INSTALL",  "ATTACH",     "DETACH",  "USE",     "COPY",       "EXPORT",   "IMPORT", "PIVOT",
+	    "UNPIVOT",  "PREPARE",  "EXECUTE",    "DEALLOCATE", "BEGIN", "START",     "COMMIT",   "END",    "ROLLBACK",
+	    "ABORT",    "GRANT",    "REVOKE"};
+	for (auto starter : STARTERS) {
+		if (StringUtil::CIEquals(word, starter)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+//! The SQL verbs. A sentence in natural word order has one of them somewhere behind its first word.
+bool IsVerb(const string &sql) {
+	for (auto verb : {"SELECT", "INSERT", "UPDATE", "SET", "DELETE", "CREATE", "DROP", "ALTER", "SHOW", "DESCRIBE"}) {
+		if (sql == verb) {
+			return true;
+		}
+	}
+	return false;
+}
+
+//===--------------------------------------------------------------------===//
+// StatementTranslator
+//===--------------------------------------------------------------------===//
+// Works on one statement, in two steps.
+//
+// 1. Word order. Indian languages put the verb last and the "from" / "in" behind the noun:
+//
+//        कर्मचारी से नाम चुनो जहाँ जन्म रिक्त नहीं है      (employees-from name select where birth null not is)
+//
+//    Reorder() recognises these sentence shapes and moves the tokens into SQL's order. A statement that
+//    is already in SQL order ("चुनो नाम से कर्मचारी") starts with its verb and is left as it is.
+//
+// 2. Words. Translate() then replaces the words that are keywords where they stand.
 class StatementTranslator {
 public:
 	StatementTranslator(const Translator::Dictionary &dictionary_p, const string &text_p,
 	                    const vector<Segment> &segments_p, idx_t begin, idx_t end)
 	    : dictionary(dictionary_p) {
+		idx_t previous_segment = DConstants::INVALID_INDEX;
 		for (idx_t i = begin; i < end; i++) {
 			auto &segment = segments_p[i];
 			if (segment.kind == SegmentKind::SPACE || segment.kind == SegmentKind::COMMENT) {
@@ -325,12 +373,16 @@ public:
 			token.segment = i;
 			token.kind = segment.kind;
 			token.text = text_p.substr(segment.start, segment.length);
+			token.original_index = tokens.size();
+			token.glued = previous_segment != DConstants::INVALID_INDEX && previous_segment + 1 == i;
+			previous_segment = i;
 			tokens.push_back(std::move(token));
 		}
 	}
 
-	//! Fills in "rewritten" / "replacement" of every token
+	//! Brings the tokens into SQL order and fills in "rewritten" / "replacement" of every token
 	void Translate() {
+		Reorder();
 		bool at_start = true;
 		for (idx_t i = 0; i < tokens.size(); i++) {
 			auto &token = tokens[i];
@@ -352,7 +404,9 @@ public:
 				}
 				break;
 			case SegmentKind::WORD:
-				TranslateWord(i, at_start);
+				if (!token.rewritten) {
+					TranslateWord(i, at_start);
+				}
 				break;
 			default:
 				break;
@@ -363,9 +417,899 @@ public:
 		}
 	}
 
+	//! The tokens, in SQL order once Translate() ran
 	vector<Token> tokens;
+	//! Whether tokens were moved or dropped (the statement then has to be written out token by token)
+	bool reordered = false;
 
 private:
+	//===--------------------------------------------------------------------===//
+	// Step 1: word order
+	//===--------------------------------------------------------------------===//
+	//! One element of a statement at a given nesting level: a token, or a whole (...) group
+	struct Item {
+		//! The tokens of the item, in output order
+		vector<idx_t> order;
+		//! A single token, as opposed to a group in brackets
+		bool single = true;
+	};
+
+	void Reorder() {
+		auto count = tokens.size();
+		idx_t body_end = count;
+		if (body_end > 0 && tokens.back().kind == SegmentKind::TERMINATOR) {
+			body_end--;
+		}
+		dropped.assign(count, false);
+		bool any_dropped = false;
+		for (idx_t i = 0; i < body_end; i++) {
+			bool genitive = i + 1 < body_end && Means(tokens[i], {"OF"}, true) &&
+			                Means(tokens[i + 1], {"BETWEEN", "LIKE", "ILIKE", "IN"}, true);
+			if (IsFiller(i) || genitive) {
+				// "करो" in "प्रवेश करो", "के" in "के बीच": says nothing SQL needs
+				dropped[i] = true;
+				any_dropped = true;
+			}
+		}
+		MatchBrackets(body_end);
+
+		auto items = NormalizeStatement(PostfixPredicates(BuildItems(0, body_end)));
+		vector<idx_t> order;
+		for (auto &item : items) {
+			order.insert(order.end(), item.order.begin(), item.order.end());
+		}
+		for (idx_t i = body_end; i < count; i++) {
+			order.push_back(i);
+		}
+
+		bool unchanged = !any_dropped && order.size() == count;
+		for (idx_t i = 0; unchanged && i < order.size(); i++) {
+			unchanged = order[i] == i;
+		}
+		if (unchanged) {
+			return;
+		}
+		reordered = true;
+		vector<Token> result;
+		result.reserve(order.size());
+		for (auto index : order) {
+			result.push_back(std::move(tokens[index]));
+		}
+		tokens = std::move(result);
+	}
+
+	void MatchBrackets(idx_t end) {
+		match.assign(tokens.size(), DConstants::INVALID_INDEX);
+		vector<idx_t> open;
+		for (idx_t i = 0; i < end; i++) {
+			auto &token = tokens[i];
+			if (token.kind != SegmentKind::PUNCTUATION) {
+				continue;
+			}
+			if (token.text == "(" || token.text == "[" || token.text == "{") {
+				open.push_back(i);
+			} else if (token.text == ")" || token.text == "]" || token.text == "}") {
+				if (!open.empty()) {
+					match[open.back()] = i;
+					open.pop_back();
+				}
+			}
+		}
+	}
+
+	//! The items of a token range. Groups in parentheses are already in SQL order inside.
+	vector<Item> BuildItems(idx_t begin, idx_t end) {
+		vector<Item> items;
+		for (idx_t i = begin; i < end; i++) {
+			if (dropped[i]) {
+				continue;
+			}
+			Item item;
+			auto close = match[i];
+			if (close == DConstants::INVALID_INDEX || close >= end) {
+				item.order.push_back(i);
+			} else if (tokens[i].text == "(") {
+				// a sub-query, an argument list, a column list ...
+				item.single = false;
+				item.order.push_back(i);
+				for (auto &inner : NormalizeQuery(PostfixPredicates(BuildItems(i + 1, close)))) {
+					item.order.insert(item.order.end(), inner.order.begin(), inner.order.end());
+				}
+				item.order.push_back(close);
+				i = close;
+			} else {
+				// [list] or {struct}: left alone
+				item.single = false;
+				for (idx_t k = i; k <= close; k++) {
+					if (!dropped[k]) {
+						item.order.push_back(k);
+					}
+				}
+				i = close;
+			}
+			items.push_back(std::move(item));
+		}
+		return items;
+	}
+
+	static void Append(vector<Item> &target, const vector<Item> &source, idx_t begin, idx_t end) {
+		for (idx_t i = begin; i < end && i < source.size(); i++) {
+			target.push_back(source[i]);
+		}
+	}
+
+	const Token *Word(const Item &item) const {
+		if (!item.single) {
+			return nullptr;
+		}
+		auto &token = tokens[item.order[0]];
+		return token.kind == SegmentKind::WORD ? &token : nullptr;
+	}
+
+	//! Can this item stand for one of the keywords (under any rule)?
+	bool ItemMeans(const Item &item, std::initializer_list<const char *> keywords) const {
+		auto word = Word(item);
+		return word && Means(*word, keywords, true);
+	}
+
+	bool IsFiller(idx_t index) const {
+		auto &token = tokens[index];
+		if (token.kind != SegmentKind::WORD) {
+			return false;
+		}
+		if ((index > 0 && IsPunctuation(tokens[index - 1], ".")) ||
+		    (index + 1 < tokens.size() && IsPunctuation(tokens[index + 1], "."))) {
+			return false;
+		}
+		auto candidates = dictionary.Find(Translator::NormalizeWord(token.text));
+		return candidates && candidates->front().sql.empty();
+	}
+
+	bool IsGroup(const Item &item) const {
+		return !item.single && tokens[item.order[0]].text == "(";
+	}
+
+	//! Names, numbers and literals: what can stand on either side of an operator
+	bool IsOperand(const Item &item) const {
+		if (!item.single) {
+			return false;
+		}
+		auto &token = tokens[item.order[0]];
+		if (token.kind == SegmentKind::STRING || token.kind == SegmentKind::QUOTED_IDENTIFIER) {
+			return true;
+		}
+		if (token.kind != SegmentKind::WORD) {
+			return false;
+		}
+		string number;
+		if (IsAsciiDigit(token.text[0]) || TryConvertNumber(token.text, number)) {
+			return true;
+		}
+		return dictionary.Find(Translator::NormalizeWord(token.text)) == nullptr;
+	}
+
+	//! Does an expression end before items[index]?
+	bool IsBoundary(const vector<Item> &items, idx_t index) const {
+		if (index >= items.size()) {
+			return true;
+		}
+		auto &item = items[index];
+		if (item.single && IsPunctuation(tokens[item.order[0]], ",")) {
+			return true;
+		}
+		return ItemMeans(item, {"AND", "OR", "AS", "SELECT", "GROUP", "ORDER", "GROUP BY", "ORDER BY", "HAVING", "LIMIT",
+		                        "OFFSET", "THEN", "ELSE", "END", "WHEN", "UNION", "INTERSECT", "EXCEPT", "RETURNING"});
+	}
+
+	void Force(idx_t index, const char *sql) {
+		auto &token = tokens[index];
+		token.rewritten = true;
+		token.replacement = sql;
+		token.keyword = sql;
+	}
+
+	//! A token that was not written but is needed: the "*" of "कर्मचारी से चुनो"
+	Item AddToken(idx_t anchor, SegmentKind kind, const char *text) {
+		Token token;
+		token.segment = tokens[anchor].segment;
+		token.kind = kind;
+		token.text = text;
+		if (kind == SegmentKind::WORD) {
+			token.rewritten = true;
+			token.replacement = text;
+			token.keyword = text;
+		}
+		tokens.push_back(std::move(token));
+		Item item;
+		item.order.push_back(tokens.size() - 1);
+		return item;
+	}
+
+	//! Tests that are spoken with the operator behind its operand:
+	//!     x रिक्त [नहीं] है          x IS [NOT] NULL
+	//!     x (१, २) में [नहीं] है      x [NOT] IN (1, 2)
+	//!     x 'रा%' जैसा [नहीं] है     x [NOT] LIKE 'रा%'
+	//!     x १ और ९ के बीच है       x BETWEEN 1 AND 9
+	//! None of these word orders is valid SQL, so nothing written in SQL order is affected.
+	vector<Item> PostfixPredicates(const vector<Item> &items) {
+		vector<Item> result;
+		auto size = items.size();
+		// reads "[नहीं] [है]" at position "index", returns the position behind it
+		auto read_tail = [&](idx_t index, bool &negated) {
+			negated = index < size && ItemMeans(items[index], {"NOT"});
+			if (negated) {
+				index++;
+			}
+			if (index < size && ItemMeans(items[index], {"IS"})) {
+				index++;
+			}
+			return index;
+		};
+		for (idx_t i = 0; i < size; i++) {
+			auto &item = items[i];
+			bool negated = false;
+			if (i > 0 && ItemMeans(item, {"NULL", "TRUE", "FALSE"})) {
+				idx_t is = i + 1;
+				negated = is < size && ItemMeans(items[is], {"NOT"});
+				if (negated) {
+					is++;
+				}
+				if (is < size && ItemMeans(items[is], {"IS"}) &&
+				    !(is + 1 < size && ItemMeans(items[is + 1], {"NULL", "NOT", "TRUE", "FALSE", "DISTINCT"}))) {
+					result.push_back(items[is]);
+					if (negated) {
+						result.push_back(items[i + 1]);
+					}
+					result.push_back(item);
+					i = is;
+					continue;
+				}
+			}
+			if (i > 0 && i + 1 < size &&
+			    ((IsGroup(item) && ItemMeans(items[i + 1], {"IN"})) ||
+			     (item.single && tokens[item.order[0]].kind == SegmentKind::STRING &&
+			      ItemMeans(items[i + 1], {"LIKE", "ILIKE"})))) {
+				auto end = read_tail(i + 2, negated);
+				if (IsBoundary(items, end)) {
+					if (negated) {
+						result.push_back(items[i + 2]);
+					}
+					result.push_back(items[i + 1]);
+					result.push_back(item);
+					i = end - 1;
+					continue;
+				}
+			}
+			if (i > 0 && i + 3 < size && IsOperand(item) && ItemMeans(items[i + 1], {"AND"}) && IsOperand(items[i + 2]) &&
+			    ItemMeans(items[i + 3], {"BETWEEN"})) {
+				auto end = read_tail(i + 4, negated);
+				if (IsBoundary(items, end)) {
+					if (negated) {
+						result.push_back(items[i + 4]);
+					}
+					result.push_back(items[i + 3]);
+					Append(result, items, i, i + 3);
+					i = end - 1;
+					continue;
+				}
+			}
+			if (ItemMeans(item, {"IS"}) && IsBoundary(items, i + 1)) {
+				// a closing "है" ("वेतन > ५०००० है"): SQL has no use for it
+				dropped[item.order[0]] = true;
+				reordered = true;
+				continue;
+			}
+			result.push_back(item);
+		}
+		return result;
+	}
+
+	//! A query, possibly several joined by UNION / INTERSECT / EXCEPT
+	vector<Item> NormalizeQuery(const vector<Item> &items) {
+		vector<Item> result;
+		idx_t part_begin = 0;
+		for (idx_t i = 0; i <= items.size(); i++) {
+			bool at_end = i == items.size();
+			if (!at_end) {
+				if (!ItemMeans(items[i], {"UNION", "INTERSECT", "EXCEPT"})) {
+					continue;
+				}
+				if (i > 0 && items[i - 1].single && IsPunctuation(tokens[items[i - 1].order[0]], "*")) {
+					// SELECT * EXCEPT (column)
+					continue;
+				}
+			}
+			NormalizeSelect(items, part_begin, i, result);
+			if (!at_end) {
+				result.push_back(items[i]);
+				if (i + 1 < items.size() && ItemMeans(items[i + 1], {"ALL", "DISTINCT"})) {
+					result.push_back(items[++i]);
+				}
+			}
+			part_begin = i + 1;
+		}
+		return result;
+	}
+
+	//!     <source> से <columns> चुनो <rest>    ->    चुनो <columns> से <source> <rest>
+	//!     <source> के <columns> चुनो <rest>    (the same, said with "of")
+	void NormalizeSelect(const vector<Item> &items, idx_t begin, idx_t end, vector<Item> &result) {
+		if (NormalizeFreeOrder(items, begin, end, result)) {
+			return;
+		}
+		idx_t verb = end;
+		for (idx_t i = begin; i < end; i++) {
+			if (ItemMeans(items[i], {"SELECT"})) {
+				verb = i;
+				break;
+			}
+		}
+		if (verb == end || verb == begin || ItemMeans(items[begin], {"FROM", "WITH", "SHOW", "DESCRIBE"})) {
+			// no verb, or the verb comes first: SQL order, or not a query at all
+			Append(result, items, begin, end);
+			return;
+		}
+		idx_t from = verb;
+		for (idx_t i = begin + 1; i < verb; i++) {
+			if (ItemMeans(items[i], {"FROM", "OF"})) {
+				// "कर्मचारी से नाम" or "कर्मचारी के नाम"
+				from = i;
+				Force(items[i].order[0], "FROM");
+				break;
+			}
+		}
+		result.push_back(items[verb]);
+		if (from == verb) {
+			// nothing to select from: "१ + १ चुनो"
+			Append(result, items, begin, verb);
+		} else {
+			if (from + 1 == verb) {
+				// "कर्मचारी से चुनो": everything
+				result.push_back(AddToken(items[verb].order[0], SegmentKind::PUNCTUATION, "*"));
+			} else if (from + 2 == verb && ItemMeans(items[from + 1], {"ALL"})) {
+				// "कर्मचारी से सब चुनो"
+				Force(items[from + 1].order[0], "*");
+				tokens[items[from + 1].order[0]].keyword.clear();
+				result.push_back(items[from + 1]);
+			} else {
+				Append(result, items, from + 1, verb);
+			}
+			result.push_back(items[from]);
+			Append(result, items, begin, from);
+		}
+		Append(result, items, verb + 1, end);
+	}
+
+	//===--------------------------------------------------------------------===//
+	// Sanskrit: free word order
+	//===--------------------------------------------------------------------===//
+	// In Sanskrit the role of a word is carried by its ending, not by its place in the sentence. The
+	// ending -तः ("from", the तसिल् suffix: ग्रामतः = from the village) marks the table of a query:
+	//
+	//     कर्मचारीतः नाम चिनु यत्र आयु > ३०
+	//     यत्र आयु > ३० चिनु नाम कर्मचारीतः
+	//     नाम चिनु क्रमेण आयु कर्मचारीतः यत्र आयु > ३० सीमा ५
+	//
+	// all say the same thing. The parts of the query may come in any order:
+	//   * the verb (चिनु)
+	//   * the table, with -तः
+	//   * the clauses, each behind its own word: यत्र (where), वर्गशः (group by), येषु (having),
+	//     क्रमेण (order by), सीमा (limit), त्यक्त्वा (offset)
+	//   * everything else: the columns to select
+	// Inside an expression the order of course stays what it is: "आयु > ३०" is not "३० > आयु".
+
+	//! चिनु, वृणु, चिनोतु
+	bool IsSanskritSelect(const Item &item) const {
+		auto word = Word(item);
+		if (!word || word->rewritten) {
+			return false;
+		}
+		auto candidates = dictionary.Find(Translator::NormalizeWord(word->text));
+		if (!candidates) {
+			return false;
+		}
+		for (auto &candidate : *candidates) {
+			if (candidate.sql == "SELECT" && candidate.language == "sa") {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	//! A name with the ending -तः
+	bool IsSourceWord(const Item &item) const {
+		static const string SUFFIX = "तः";
+		auto word = Word(item);
+		if (!word || word->rewritten) {
+			return false;
+		}
+		auto &text = word->text;
+		return text.size() > SUFFIX.size() && text.compare(text.size() - SUFFIX.size(), SUFFIX.size(), SUFFIX) == 0 &&
+		       !dictionary.Find(Translator::NormalizeWord(text));
+	}
+
+	//! कर्मचारीतः  or  कोष.कर्मचारीतः: returns the position of the word with the ending
+	idx_t SourceEnd(const vector<Item> &items, idx_t index, idx_t end) const {
+		while (index + 2 < end && items[index].single && items[index + 1].single &&
+		       IsPunctuation(tokens[items[index + 1].order[0]], ".") &&
+		       (tokens[items[index].order[0]].kind == SegmentKind::WORD ||
+		        tokens[items[index].order[0]].kind == SegmentKind::QUOTED_IDENTIFIER)) {
+			index += 2;
+		}
+		return index < end && IsSourceWord(items[index]) ? index : DConstants::INVALID_INDEX;
+	}
+
+	//! Takes the ending off: what is left is the name of the table
+	void StripSource(const Item &item) {
+		auto &token = tokens[item.order[0]];
+		token.rewritten = true;
+		token.replacement = token.text.substr(0, token.text.size() - string("तः").size());
+		token.keyword.clear();
+		token.identifier_like = true;
+	}
+
+	//! The clause a word opens, in the order SQL wants the clauses (-1: none)
+	int ClauseRank(const vector<Item> &items, idx_t index, idx_t end, idx_t &length) const {
+		static const char *const CLAUSES[] = {"WHERE", "GROUP BY", "HAVING", "QUALIFY", "ORDER BY", "LIMIT", "OFFSET"};
+		length = 1;
+		for (int rank = 0; rank < 7; rank++) {
+			if (ItemMeans(items[index], {CLAUSES[rank]})) {
+				return rank;
+			}
+		}
+		if (index + 1 < end && ItemMeans(items[index + 1], {"BY"})) {
+			length = 2;
+			if (ItemMeans(items[index], {"GROUP"})) {
+				return 1;
+			}
+			if (ItemMeans(items[index], {"ORDER"})) {
+				return 4;
+			}
+		}
+		return -1;
+	}
+
+	bool IsJoinWord(const vector<Item> &items, idx_t index, idx_t end) const {
+		if (ItemMeans(items[index], {"JOIN", "INNER", "OUTER", "CROSS", "NATURAL", "FULL"})) {
+			return true;
+		}
+		// left(...) and right(...) are functions too
+		return ItemMeans(items[index], {"LEFT", "RIGHT"}) && !(index + 1 < end && IsGroup(items[index + 1]));
+	}
+
+	bool IsEnglishKeyword(const Token &token) const {
+		if (token.kind != SegmentKind::WORD || HasNonAscii(token.text, 0, token.text.size())) {
+			return false;
+		}
+		auto category = Parser::IsKeyword(StringUtil::Lower(token.text));
+		return category != KeywordCategory::KEYWORD_NONE && category != KeywordCategory::KEYWORD_UNRESERVED;
+	}
+
+	//! Can an expression end with this item?
+	bool EndsOperand(const Item &item) const {
+		if (!item.single) {
+			return true;
+		}
+		if (ItemMeans(item, {"NULL", "TRUE", "FALSE", "ASC", "DESC", "FIRST", "LAST", "END"})) {
+			return true;
+		}
+		return IsOperand(item) && !IsEnglishKeyword(tokens[item.order[0]]);
+	}
+
+	//! Can an expression start with this item? Only names and function calls count: two of those in a
+	//! row ("... आयु > ३० नाम ...") mean that one expression has ended and something else begins.
+	bool StartsOperand(const vector<Item> &items, idx_t index, idx_t end) const {
+		auto &item = items[index];
+		if (!item.single) {
+			return false;
+		}
+		auto &token = tokens[item.order[0]];
+		if (token.kind == SegmentKind::QUOTED_IDENTIFIER) {
+			return true;
+		}
+		string number;
+		if (token.kind != SegmentKind::WORD || token.rewritten || IsAsciiDigit(token.text[0]) ||
+		    TryConvertNumber(token.text, number) || IsEnglishKeyword(token) || ItemMeans(item, {"NULLS"})) {
+			return false;
+		}
+		auto candidates = dictionary.Find(Translator::NormalizeWord(token.text));
+		if (!candidates) {
+			return true;
+		}
+		if (index + 1 < end && IsGroup(items[index + 1])) {
+			for (auto &candidate : *candidates) {
+				if (candidate.rule == KeywordRule::BEFORE_PAREN) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	bool NormalizeFreeOrder(const vector<Item> &items, idx_t begin, idx_t end, vector<Item> &result) {
+		idx_t verb = end;
+		bool has_source = false;
+		for (idx_t i = begin; i < end; i++) {
+			if (IsSanskritSelect(items[i])) {
+				if (verb != end) {
+					return false;
+				}
+				verb = i;
+			} else if (ItemMeans(items[i], {"SELECT", "FROM"})) {
+				// a second verb, or the table is given with a word of its own: not this kind of sentence
+				return false;
+			}
+			has_source = has_source || IsSourceWord(items[i]);
+		}
+		if (verb == end || !has_source) {
+			return false;
+		}
+		auto anchor = items[verb].order[0];
+		auto is_comma = [&](const Item &item) { return item.single && IsPunctuation(tokens[item.order[0]], ","); };
+
+		vector<Item> distinct, columns, sources, joins;
+		vector<Item> clauses[7];
+		bool new_run = true;
+		idx_t i = begin;
+		while (i < end) {
+			idx_t length;
+			if (i == verb) {
+				i++;
+				new_run = true;
+				continue;
+			}
+			auto source_end = SourceEnd(items, i, end);
+			auto rank = ClauseRank(items, i, end, length);
+			bool is_join = IsJoinWord(items, i, end);
+			if (source_end == DConstants::INVALID_INDEX && rank < 0 && !is_join) {
+				// neither marked nor behind a clause word: something to select
+				if (ItemMeans(items[i], {"DISTINCT"})) {
+					distinct.push_back(items[i]);
+				} else if (new_run && is_comma(items[i])) {
+					// the comma is added below
+				} else {
+					if (new_run && !columns.empty() && !is_comma(columns.back())) {
+						columns.push_back(AddToken(anchor, SegmentKind::PUNCTUATION, ","));
+					}
+					columns.push_back(items[i]);
+					new_run = false;
+				}
+				i++;
+				continue;
+			}
+			new_run = true;
+			if (source_end != DConstants::INVALID_INDEX) {
+				if (!sources.empty()) {
+					sources.push_back(AddToken(anchor, SegmentKind::PUNCTUATION, ","));
+				}
+				StripSource(items[source_end]);
+				Append(sources, items, i, source_end + 1);
+				i = source_end + 1;
+				if (i + 1 < end && ItemMeans(items[i], {"AS"})) {
+					// कर्मचारीतः इति क
+					Append(sources, items, i, i + 2);
+					i += 2;
+				}
+				continue;
+			}
+			// a clause: runs up to the next clause, the verb, the table, or the end of its expression
+			auto &target = is_join ? joins : clauses[rank];
+			idx_t k = i + (is_join ? 1 : length);
+			while (is_join && k < end && IsJoinWord(items, k, end)) {
+				k++;
+			}
+			auto body = k;
+			bool condition = !is_join;
+			for (; k < end; k++) {
+				idx_t ignored;
+				if (k == verb || ClauseRank(items, k, end, ignored) >= 0 || IsJoinWord(items, k, end)) {
+					break;
+				}
+				if (!is_join && SourceEnd(items, k, end) != DConstants::INVALID_INDEX) {
+					break;
+				}
+				if (condition && k > body && EndsOperand(items[k - 1]) && StartsOperand(items, k, end)) {
+					break;
+				}
+				if (is_join && IsSourceWord(items[k])) {
+					StripSource(items[k]);
+				}
+				condition = condition || ItemMeans(items[k], {"ON", "USING"});
+			}
+			Append(target, items, i, k);
+			i = k;
+		}
+		while (!columns.empty() && is_comma(columns.back())) {
+			columns.pop_back();
+		}
+
+		result.push_back(items[verb]);
+		Append(result, distinct, 0, distinct.size());
+		if (columns.empty()) {
+			result.push_back(AddToken(anchor, SegmentKind::PUNCTUATION, "*"));
+		} else if (columns.size() == 1 && ItemMeans(columns[0], {"ALL"})) {
+			// सर्वम्: everything
+			Force(columns[0].order[0], "*");
+			tokens[columns[0].order[0]].keyword.clear();
+			result.push_back(columns[0]);
+		} else {
+			Append(result, columns, 0, columns.size());
+		}
+		result.push_back(AddToken(anchor, SegmentKind::WORD, "FROM"));
+		Append(result, sources, 0, sources.size());
+		Append(result, joins, 0, joins.size());
+		for (auto &clause : clauses) {
+			Append(result, clause, 0, clause.size());
+		}
+		return true;
+	}
+
+	//! In a statement written in SQL order: where the query starts that it may contain
+	idx_t EmbeddedQueryStart(const vector<Item> &items) const {
+		auto size = items.size();
+		if (ItemMeans(items[0], {"SELECT", "FROM", "VALUES"})) {
+			return 0;
+		}
+		if (ItemMeans(items[0], {"CREATE"})) {
+			// CREATE TABLE t AS <query>
+			auto as = FindFirst(items, 1, size, {"AS"});
+			return as < size ? as + 1 : size;
+		}
+		if (ItemMeans(items[0], {"INSERT"})) {
+			// INSERT [OR REPLACE] INTO t [(columns)] <query>
+			idx_t i = 1;
+			if (i < size && ItemMeans(items[i], {"OR"})) {
+				i += 2;
+			}
+			if (i >= size || !ItemMeans(items[i], {"IN", "INTO"})) {
+				return size;
+			}
+			i += 2;
+			while (i + 1 < size && items[i].single && IsPunctuation(tokens[items[i].order[0]], ".")) {
+				i += 2;
+			}
+			if (i < size && IsGroup(items[i])) {
+				i++;
+			}
+			return MinValue<idx_t>(i, size);
+		}
+		return size;
+	}
+
+	//! "तालिका हटाओ": removing a table is DROP, removing rows is DELETE; most languages say both the same way
+	void DeleteOrDrop(const vector<Item> &items) {
+		for (idx_t i = 0; i < items.size(); i++) {
+			auto word = Word(items[i]);
+			if (!word || word->rewritten || !HasNonAscii(word->text, 0, word->text.size()) ||
+			    !ItemMeans(items[i], {"DELETE"})) {
+				continue;
+			}
+			auto is_kind = [&](idx_t k) {
+				return ItemMeans(items[k], {"TABLE", "VIEW", "INDEX", "SCHEMA", "DATABASE", "SEQUENCE", "MACRO"});
+			};
+			bool drop = false;
+			if (i == 0) {
+				drop = items.size() > 2 && is_kind(1) && !ItemMeans(items[2], {"FROM", "WHERE"});
+			} else {
+				drop = i >= 2 && is_kind(i - 1);
+			}
+			if (drop) {
+				Force(items[i].order[0], "DROP");
+			}
+			return;
+		}
+	}
+
+	//! Is this the first word of a statement written in SQL order?
+	bool IsStatementStart(const Item &item) const {
+		auto word = Word(item);
+		if (!word) {
+			return false;
+		}
+		if (word->rewritten) {
+			return IsVerb(word->keyword);
+		}
+		if (IsEnglishStatementStart(word->text)) {
+			return true;
+		}
+		auto candidates = dictionary.Find(Translator::NormalizeWord(word->text));
+		if (!candidates) {
+			return false;
+		}
+		for (auto &candidate : *candidates) {
+			bool starts = IsVerb(candidate.sql);
+			for (auto keyword : {"WITH", "EXPLAIN", "ANALYZE", "BEGIN", "COMMIT", "ROLLBACK", "USE", "TRUNCATE", "FROM",
+			                     "VALUES"}) {
+				starts = starts || candidate.sql == keyword;
+			}
+			if (starts && RuleApplies(candidate.rule, item.order[0], true)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	//! Only names, no expressions
+	bool AllNames(const vector<Item> &items, idx_t begin, idx_t end) const {
+		for (idx_t i = begin; i < end; i++) {
+			if (!items[i].single) {
+				return false;
+			}
+			auto &token = tokens[items[i].order[0]];
+			if (token.kind != SegmentKind::WORD && token.kind != SegmentKind::QUOTED_IDENTIFIER &&
+			    !IsPunctuation(token, ".")) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	idx_t FindFirst(const vector<Item> &items, idx_t begin, idx_t end, std::initializer_list<const char *> keywords) const {
+		for (idx_t i = begin; i < end && i < items.size(); i++) {
+			if (ItemMeans(items[i], keywords)) {
+				return i;
+			}
+		}
+		return items.size();
+	}
+
+	//! Returns where the statement proper starts behind "WITH name AS (...), name AS (...)", or 0
+	idx_t SkipCommonTableExpressions(const vector<Item> &items) const {
+		idx_t i = 1;
+		if (i < items.size() && ItemMeans(items[i], {"RECURSIVE"})) {
+			i++;
+		}
+		while (i < items.size()) {
+			// name [(columns)] AS [[NOT] MATERIALIZED] (query)
+			i++;
+			if (i < items.size() && IsGroup(items[i])) {
+				i++;
+			}
+			if (i >= items.size() || !ItemMeans(items[i], {"AS"})) {
+				return 0;
+			}
+			i++;
+			while (i < items.size() && ItemMeans(items[i], {"NOT", "MATERIALIZED"})) {
+				i++;
+			}
+			if (i >= items.size() || !IsGroup(items[i])) {
+				return 0;
+			}
+			i++;
+			if (i < items.size() && items[i].single && IsPunctuation(tokens[items[i].order[0]], ",")) {
+				i++;
+				continue;
+			}
+			return i < items.size() ? i : 0;
+		}
+		return 0;
+	}
+
+	//! A whole statement. Sentences that end in their verb are turned around:
+	//!     T में ... प्रवेश            INSERT INTO T ...
+	//!     T में a = 1 बदलो ...        UPDATE T SET a = 1 ...
+	//!     T से हटाओ ...               DELETE FROM T ...
+	//!     T तालिका बनाओ ...           CREATE TABLE T ...
+	//!     तालिकाएँ दिखाओ               SHOW TABLES
+	//!     T से a, b चुनो ...          SELECT a, b FROM T ...
+	vector<Item> NormalizeStatement(const vector<Item> &items) {
+		auto size = items.size();
+		if (size == 0) {
+			return items;
+		}
+		// what follows WITH ... or EXPLAIN is a statement of its own
+		idx_t prefix = 0;
+		if (ItemMeans(items[0], {"WITH"})) {
+			prefix = SkipCommonTableExpressions(items);
+		} else if (ItemMeans(items[0], {"EXPLAIN"})) {
+			prefix = size > 1 && ItemMeans(items[1], {"ANALYZE"}) ? 2 : 1;
+		}
+		if (prefix > 0 && prefix < size) {
+			vector<Item> result(items.begin(), items.begin() + NumericCast<int64_t>(prefix));
+			vector<Item> rest(items.begin() + NumericCast<int64_t>(prefix), items.end());
+			for (auto &item : NormalizeStatement(rest)) {
+				result.push_back(std::move(item));
+			}
+			return result;
+		}
+		DeleteOrDrop(items);
+		vector<Item> result;
+		if (IsStatementStart(items[0])) {
+			// SQL order; a query inside it may still be written the natural way
+			auto query = EmbeddedQueryStart(items);
+			Append(result, items, 0, query);
+			if (query < size) {
+				vector<Item> rest(items.begin() + NumericCast<int64_t>(query), items.end());
+				for (auto &item : NormalizeQuery(rest)) {
+					result.push_back(std::move(item));
+				}
+			}
+			return result;
+		}
+
+		auto last = size - 1;
+		auto select = FindFirst(items, 0, size, {"SELECT"});
+
+		if (last >= 2 && ItemMeans(items[last], {"INSERT"})) {
+			auto into = FindFirst(items, 1, last, {"IN", "INTO", "SELECT", "WHERE"});
+			if (into < last && ItemMeans(items[into], {"IN", "INTO"})) {
+				result.push_back(items[last]);
+				result.push_back(items[into]);
+				Append(result, items, 0, into);
+				vector<Item> source(items.begin() + NumericCast<int64_t>(into + 1),
+				                    items.begin() + NumericCast<int64_t>(last));
+				for (auto &item : NormalizeQuery(source)) {
+					result.push_back(std::move(item));
+				}
+				return result;
+			}
+		}
+		if (select == size && last >= 1 && ItemMeans(items[last], {"SHOW", "DESCRIBE"}) && AllNames(items, 0, last)) {
+			result.push_back(items[last]);
+			for (idx_t i = 0; i < last; i++) {
+				// "कर्मचारी का वर्णन": the "of" has no place in SQL
+				if (!ItemMeans(items[i], {"OF"})) {
+					result.push_back(items[i]);
+				}
+			}
+			return result;
+		}
+		auto change = FindFirst(items, 1, select, {"UPDATE", "SET"});
+		if (change < select) {
+			auto in = FindFirst(items, 1, change, {"IN"});
+			if (in < change) {
+				// one of the two words is there (बदलो or रखो), the "में" becomes the other one
+				bool is_update = ItemMeans(items[change], {"UPDATE"});
+				Force(items[in].order[0], is_update ? "SET" : "UPDATE");
+				result.push_back(is_update ? items[change] : items[in]);
+				Append(result, items, 0, in);
+				result.push_back(is_update ? items[in] : items[change]);
+				Append(result, items, in + 1, change);
+				Append(result, items, change + 1, size);
+				return result;
+			}
+		}
+		auto remove = FindFirst(items, 1, select, {"DELETE"});
+		if (remove < select) {
+			auto from = remove >= 2 && ItemMeans(items[remove - 1], {"FROM"}) ? remove - 1
+			                                                                : FindFirst(items, 1, remove, {"FROM"});
+			if (from < remove && (from + 1 == remove || remove == last)) {
+				result.push_back(items[remove]);
+				result.push_back(items[from]);
+				Append(result, items, 0, from);
+				Append(result, items, from + 1, remove);
+				Append(result, items, remove + 1, size);
+				return result;
+			}
+		}
+		auto define = FindFirst(items, 1, select, {"CREATE", "DROP", "ALTER", "TRUNCATE"});
+		if (define < select && AllNames(items, 0, define)) {
+			// "कर्मचारी तालिका": the kind of object is said behind its name
+			idx_t kind = define;
+			while (kind > 0 && ItemMeans(items[kind - 1], {"TABLE", "VIEW", "INDEX", "SCHEMA", "DATABASE", "SEQUENCE",
+			                                               "MACRO", "TEMPORARY", "UNIQUE"})) {
+				kind--;
+			}
+			result.push_back(items[define]);
+			Append(result, items, kind, define);
+			Append(result, items, 0, kind);
+			if (define + 1 < size && ItemMeans(items[define + 1], {"AS"})) {
+				result.push_back(items[define + 1]);
+				vector<Item> query(items.begin() + NumericCast<int64_t>(define + 2), items.end());
+				for (auto &item : NormalizeQuery(query)) {
+					result.push_back(std::move(item));
+				}
+			} else {
+				Append(result, items, define + 1, size);
+			}
+			return result;
+		}
+		return NormalizeQuery(items);
+	}
+
+	//===--------------------------------------------------------------------===//
+	// Step 2: words
+	//===--------------------------------------------------------------------===//
 	void TranslateWord(idx_t index, bool at_start) {
 		auto &token = tokens[index];
 		if (IsAsciiDigit(token.text[0])) {
@@ -388,7 +1332,7 @@ private:
 					if (after_dot && candidate.rule != KeywordRule::BEFORE_PAREN) {
 						continue;
 					}
-					if (!RuleApplies(candidate.rule, index, at_start)) {
+					if (candidate.sql.empty() || !RuleApplies(candidate.rule, index, at_start)) {
 						continue;
 					}
 					token.rewritten = true;
@@ -421,7 +1365,9 @@ private:
 		case KeywordRule::BEFORE_PAREN:
 			return index + 1 < tokens.size() && IsPunctuation(tokens[index + 1], "(");
 		case KeywordRule::BEFORE_BY:
-			return index + 1 < tokens.size() && MeansBy(tokens[index + 1]);
+			return index + 1 < tokens.size() && Means(tokens[index + 1], {"BY"});
+		case KeywordRule::BEFORE_INTO:
+			return IsInsertPosition(index);
 		case KeywordRule::TYPE_NAME:
 			return IsTypePosition(index);
 		case KeywordRule::AT_START:
@@ -438,24 +1384,45 @@ private:
 		}
 	}
 
-	//! Looks ahead: is the (not yet translated) token the keyword BY?
-	bool MeansBy(const Token &token) const {
+	//! Looks ahead: does the (not yet translated) token stand for one of these keywords?
+	//! Unless "any_rule" is set only words that are keywords wherever they stand count.
+	bool Means(const Token &token, std::initializer_list<const char *> keywords, bool any_rule = false) const {
 		if (token.kind != SegmentKind::WORD) {
 			return false;
 		}
-		if (StringUtil::CIEquals(token.text, "by")) {
-			return true;
+		if (token.rewritten) {
+			// decided while reordering
+			return KeywordIsOneOf(token, keywords);
 		}
 		auto candidates = dictionary.Find(Translator::NormalizeWord(token.text));
-		if (!candidates) {
-			return false;
-		}
-		for (auto &candidate : *candidates) {
-			if (candidate.rule == KeywordRule::ALWAYS && candidate.sql == "BY") {
+		for (auto keyword : keywords) {
+			if (StringUtil::CIEquals(token.text, keyword)) {
 				return true;
+			}
+			if (!candidates) {
+				continue;
+			}
+			for (auto &candidate : *candidates) {
+				if ((any_rule || candidate.rule == KeywordRule::ALWAYS) && candidate.sql == keyword) {
+					return true;
+				}
 			}
 		}
 		return false;
+	}
+
+	//! INSERT is followed by INTO and a table name, or by OR REPLACE / OR IGNORE. A column that happens to
+	//! have the same name is followed by something else:  प्रवेश में (1, 2)  is "प्रवेश IN (1, 2)".
+	bool IsInsertPosition(idx_t index) const {
+		if (index + 2 >= tokens.size()) {
+			return false;
+		}
+		auto &next = tokens[index + 1];
+		auto &after = tokens[index + 2];
+		if (Means(next, {"IN", "INTO"})) {
+			return !IsPunctuation(after, "(");
+		}
+		return Means(next, {"OR"}) && Means(after, {"REPLACE", "IGNORE"});
 	}
 
 	//! A data type is expected ...
@@ -497,6 +1464,9 @@ private:
 	const Translator::Dictionary &dictionary;
 	//! One entry per open "(": does it belong to a CAST?
 	vector<bool> cast_parentheses;
+	//! Reorder(): tokens that are left out, and the closing bracket of every opening one
+	vector<bool> dropped;
+	vector<idx_t> match;
 };
 
 void ValidateWord(const string &word) {
@@ -613,7 +1583,7 @@ Translator::Translator() {
 			known = known || candidate.rule == entry.rule;
 		}
 		if (!known) {
-			candidates.push_back(Candidate {entry.sql, entry.rule});
+			candidates.push_back(Candidate {entry.sql, entry.rule, entry.language});
 		}
 		result->entries.push_back(entry);
 	}
@@ -644,7 +1614,7 @@ void Translator::AddKeyword(const string &word, const string &sql_p, KeywordRule
 		}
 	}
 	// custom keywords are tried first
-	candidates.insert(candidates.begin(), Candidate {sql, rule});
+	candidates.insert(candidates.begin(), Candidate {sql, rule, "custom"});
 
 	auto &entries = result->entries;
 	for (idx_t i = entries.size(); i > 0; i--) {
@@ -688,15 +1658,12 @@ bool Translator::RemoveKeyword(const string &word) {
 
 TranslateResult Translator::Translate(const string &query) const {
 	TranslateResult result;
-	if (!HasNonAscii(query, 0, query.size())) {
-		// plain ASCII: nothing for us to do (unless ASCII keywords were added, see below)
-		auto current = GetDictionary();
-		if (!current->has_ascii_words) {
-			result.sql = query;
-			return result;
-		}
-	}
 	auto current = GetDictionary();
+	if (!HasNonAscii(query, 0, query.size()) && !current->has_ascii_words) {
+		// plain ASCII: nothing for us to do
+		result.sql = query;
+		return result;
+	}
 	auto segments = SplitSegments(query);
 	result.sql.reserve(query.size());
 
@@ -711,43 +1678,99 @@ TranslateResult Translator::Translate(const string &query) const {
 			statement_end++;
 		}
 
-		// BharatDB only touches statements whose first word is written in a native script
-		// (or, once ASCII keywords were added by the user, is one of those keywords)
+		// Is this statement ours?
+		//  * yes, if its first word is written in a native script
+		//  * no, if it starts like an English SQL statement: existing SQL must keep its meaning
+		//  * otherwise (it starts with a name, "users से name चुनो") only if a native verb follows
 		bool translate = false;
+		bool first_word = true;
 		for (idx_t i = statement_begin; i < statement_end; i++) {
 			auto &segment = segments[i];
 			if (segment.kind != SegmentKind::WORD) {
 				continue;
 			}
-			if (HasNonAscii(query, segment.start, segment.length)) {
-				translate = true;
-			} else if (current->has_ascii_words) {
-				auto word = NormalizeWord(query.substr(segment.start, segment.length));
-				translate = current->Find(word) != nullptr;
+			auto word = query.substr(segment.start, segment.length);
+			auto candidates = current->Find(NormalizeWord(word));
+			if (first_word) {
+				first_word = false;
+				if (HasNonAscii(word, 0, word.size()) || candidates) {
+					translate = true;
+					break;
+				}
+				if (IsEnglishStatementStart(word)) {
+					break;
+				}
+				continue;
 			}
-			break;
+			if (candidates) {
+				for (auto &candidate : *candidates) {
+					translate = translate || IsVerb(candidate.sql);
+				}
+			}
+			if (translate) {
+				break;
+			}
 		}
 
-		unordered_map<idx_t, string> replacements;
-		if (translate) {
-			StatementTranslator statement(*current, query, segments, statement_begin, statement_end);
-			statement.Translate();
+		if (!translate) {
+			for (idx_t i = statement_begin; i < statement_end; i++) {
+				auto &segment = segments[i];
+				result.mappings.push_back(TranslateResult::Mapping {result.sql.size(), segment.start, true});
+				result.sql.append(query, segment.start, segment.length);
+			}
+			statement_begin = statement_end;
+			continue;
+		}
+
+		StatementTranslator statement(*current, query, segments, statement_begin, statement_end);
+		statement.Translate();
+		if (statement.reordered) {
+			// words changed places: write the statement out token by token.
+			// Whitespace and comments in front of it are kept, those inside it are not.
+			for (idx_t i = statement_begin; i < statement_end; i++) {
+				auto &segment = segments[i];
+				if (segment.kind != SegmentKind::SPACE && segment.kind != SegmentKind::COMMENT) {
+					break;
+				}
+				result.mappings.push_back(TranslateResult::Mapping {result.sql.size(), segment.start, true});
+				result.sql.append(query, segment.start, segment.length);
+			}
+			const Token *previous = nullptr;
+			for (auto &token : statement.tokens) {
+				// tokens that were written together and still follow each other stay together (१.५, t.x, f(x))
+				bool together = previous && token.glued && token.original_index != DConstants::INVALID_INDEX &&
+				                previous->original_index != DConstants::INVALID_INDEX &&
+				                token.original_index == previous->original_index + 1;
+				bool tight = previous && (IsPunctuation(token, ",") || IsPunctuation(token, ")") ||
+				                          (IsPunctuation(*previous, "(") && !token.glued));
+				if (previous && !together && !tight) {
+					result.sql += ' ';
+				}
+				result.mappings.push_back(
+				    TranslateResult::Mapping {result.sql.size(), segments[token.segment].start, !token.rewritten});
+				result.sql += token.rewritten ? token.replacement : token.text;
+				previous = &token;
+			}
+			result.changed = true;
+		} else {
+			// the usual case: only words were replaced, everything else is copied as it is
+			unordered_map<idx_t, string> replacements;
 			for (auto &token : statement.tokens) {
 				if (token.rewritten) {
 					replacements[token.segment] = std::move(token.replacement);
 				}
 			}
-		}
-		for (idx_t i = statement_begin; i < statement_end; i++) {
-			auto &segment = segments[i];
-			auto replacement = replacements.find(i);
-			bool verbatim = replacement == replacements.end();
-			result.mappings.push_back(TranslateResult::Mapping {result.sql.size(), segment.start, verbatim});
-			if (verbatim) {
-				result.sql.append(query, segment.start, segment.length);
-			} else {
-				result.sql += replacement->second;
-				result.changed = true;
+			for (idx_t i = statement_begin; i < statement_end; i++) {
+				auto &segment = segments[i];
+				auto replacement = replacements.find(i);
+				bool verbatim = replacement == replacements.end();
+				result.mappings.push_back(TranslateResult::Mapping {result.sql.size(), segment.start, verbatim});
+				if (verbatim) {
+					result.sql.append(query, segment.start, segment.length);
+				} else {
+					result.sql += replacement->second;
+					result.changed = true;
+				}
 			}
 		}
 		statement_begin = statement_end;

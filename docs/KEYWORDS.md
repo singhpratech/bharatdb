@@ -9,14 +9,20 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | always | everywhere - quote the word (`"..."`) to use it as a name |
 | before_paren | only when followed by `(` |
 | before_by | only when followed by the word for BY |
+| before_into | only when followed by the word for INTO and a table name |
 | type_name | only where a data type is expected |
 | at_start | only as the first word of a statement |
 | object | only after a verb such as CREATE, DROP, ALTER, SHOW |
+
+Two rows are not SQL: words with an empty SQL side are fillers (`करो` in `प्रवेश करो`) and are left out,
+and `OF` (`का` / `के` / `की`) names the table of a query: `कर्मचारी के नाम चुनो`.
 
 ## हिन्दी - Hindi (Devanagari)
 
 |    SQL     |            हिन्दी             |     when     |
 |------------|---------------------------|--------------|
+|            | करो · करें · कीजिए             | always       |
+| OF         | का · के · की                 | always       |
 | SELECT     | चुनो · चुनें · चुनिए             | always       |
 | FROM       | से                         | always       |
 | WHERE      | जहाँ · जहां                   | always       |
@@ -30,6 +36,8 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | ORDER      | क्रम                        | before_by    |
 | PARTITION  | विभाजन                      | before_by    |
 | BY         | द्वारा                        | always       |
+| ORDER BY   | क्रमानुसार                     | always       |
+| GROUP BY   | समूहानुसार · वर्गानुसार            | always       |
 | HAVING     | जिनमें · जिसमें                 | always       |
 | ASC        | आरोही · बढ़ते                 | always       |
 | DESC       | अवरोही · घटते                | always       |
@@ -70,7 +78,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | WITH       | सहित · साथ                  | always       |
 | RECURSIVE  | पुनरावर्ती                     | always       |
 | OVER       | ऊपर                       | always       |
-| INSERT     | डालो · डालें                   | always       |
+| INSERT     | प्रवेश                       | before_into  |
 | VALUES     | मान · मूल्य                   | before_paren |
 | UPDATE     | बदलो · बदलें · अद्यतन          | always       |
 | SET        | रखो · रखें                   | always       |
@@ -139,6 +147,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |       मराठी       |     when     |
 |----------|-----------------|--------------|
+|          | करा              | always       |
 | SELECT   | निवडा · निवड       | always       |
 | FROM     | मधून · पासून · कडून | always       |
 | WHERE    | जेथे · जिथे         | always       |
@@ -178,7 +187,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | खरे · सत्य         | always       |
 | FALSE    | खोटे · असत्य        | always       |
 | WITH     | सह · सोबत        | always       |
-| INSERT   | घाला · टाका         | always       |
+| INSERT   | घाला · टाका         | before_into  |
 | VALUES   | मूल्ये              | before_paren |
 | UPDATE   | अद्ययावत · बदला     | always       |
 | SET      | ठेवा              | always       |
@@ -216,6 +225,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |       संस्कृतम्        |     when     |
 |----------|-------------------|--------------|
+|          | कुरु                | always       |
 | SELECT   | चिनु · वृणु · चिनोतु     | always       |
 | FROM     | सकाशात्              | always       |
 | WHERE    | यत्र                | always       |
@@ -257,7 +267,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | सत्यम् · सत्य          | always       |
 | FALSE    | असत्यम् · मिथ्या         | always       |
 | WITH     | सह · सहितम्         | always       |
-| INSERT   | निवेशय · स्थापय        | always       |
+| INSERT   | निवेशय · स्थापय        | before_into  |
 | VALUES   | मूल्यानि · मानानि         | before_paren |
 | UPDATE   | परिवर्तय · नवीकुरु      | always       |
 | SET      | निधेहि               | always       |
@@ -295,6 +305,8 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |       ਪੰਜਾਬੀ       |     when     |
 |----------|-----------------|--------------|
+|          | ਕਰੋ              | always       |
+| OF       | ਦਾ · ਦੇ · ਦੀ       | always       |
 | SELECT   | ਚੁਣੋ              | always       |
 | FROM     | ਤੋਂ               | always       |
 | WHERE    | ਜਿੱਥੇ · ਜਿਥੇ         | always       |
@@ -336,7 +348,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | ਸੱਚ · ਸਹੀ         | always       |
 | FALSE    | ਝੂਠ · ਗਲਤ        | always       |
 | WITH     | ਨਾਲ · ਸਮੇਤ        | always       |
-| INSERT   | ਪਾਓ · ਦਾਖਲ        | always       |
+| INSERT   | ਪਾਓ · ਦਾਖਲ        | before_into  |
 | VALUES   | ਮੁੱਲ              | before_paren |
 | UPDATE   | ਬਦਲੋ · ਅੱਪਡੇਟ      | always       |
 | SET      | ਰੱਖੋ · ਸੈੱਟ         | always       |
@@ -374,6 +386,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |       ગુજરાતી        |     when     |
 |----------|-------------------|--------------|
+|          | કરો                | always       |
 | SELECT   | પસંદ · પસંદ_કરો · ચૂંટો | always       |
 | FROM     | માંથી · થી            | always       |
 | WHERE    | જ્યાં                 | always       |
@@ -414,7 +427,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | સાચું · સત્ય           | always       |
 | FALSE    | ખોટું · અસત્ય          | always       |
 | WITH     | સાથે · સહિત          | always       |
-| INSERT   | દાખલ · નાખો          | always       |
+| INSERT   | દાખલ · નાખો          | before_into  |
 | VALUES   | મૂલ્યો · કિંમતો          | before_paren |
 | UPDATE   | સુધારો · બદલો         | always       |
 | SET      | મૂકો · સેટ           | always       |
@@ -452,6 +465,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |        বাংলা        |     when     |
 |----------|------------------|--------------|
+|          | করো · করুন         | always       |
 | SELECT   | নির্বাচন · বাছো · বাছুন  | always       |
 | FROM     | থেকে · হতে          | always       |
 | WHERE    | যেখানে              | always       |
@@ -492,7 +506,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | সত্য · সত্যি          | always       |
 | FALSE    | মিথ্যা · অসত্য         | always       |
 | WITH     | সাথে · সহ          | always       |
-| INSERT   | ঢোকাও · সন্নিবেশ       | always       |
+| INSERT   | ঢোকাও · সন্নিবেশ       | before_into  |
 | VALUES   | মান · মানগুলি · মূল্য   | before_paren |
 | UPDATE   | হালনাগাদ · বদলাও     | always       |
 | SET      | বসাও · নির্ধারণ       | always       |
@@ -530,6 +544,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |         தமிழ்         |     when     |
 |----------|---------------------|--------------|
+|          | செய் · செய்க            | always       |
 | SELECT   | தேர்ந்தெடு · தேர்வு · தேர்வுசெய் | always       |
 | FROM     | இருந்து · இலிருந்து        | always       |
 | WHERE    | எங்கே · எங்கு           | always       |
@@ -570,7 +585,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | உண்மை · மெய்            | always       |
 | FALSE    | பொய் · தவறு            | always       |
 | WITH     | உடன்                 | always       |
-| INSERT   | செருகு · நுழை            | always       |
+| INSERT   | செருகு · நுழை            | before_into  |
 | VALUES   | மதிப்புகள்              | before_paren |
 | UPDATE   | புதுப்பி · மாற்று          | always       |
 | SET      | அமை                  | always       |
@@ -608,6 +623,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |       తెలుగు        |     when     |
 |----------|------------------|--------------|
+|          | చేయి · చేయండి         | always       |
 | SELECT   | ఎంచుకో · ఎంచుకోండి · ఎంపిక | always       |
 | FROM     | నుండి · నుంచి          | always       |
 | WHERE    | ఎక్కడ              | always       |
@@ -648,7 +664,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | నిజం · సత్యం          | always       |
 | FALSE    | అబద్ధం · తప్పు · అసత్యం   | always       |
 | WITH     | తో · సహా           | always       |
-| INSERT   | చొప్పించు · చేర్చు         | always       |
+| INSERT   | చొప్పించు · చేర్చు         | before_into  |
 | VALUES   | విలువలు             | before_paren |
 | UPDATE   | నవీకరించు · మార్చు       | always       |
 | SET      | అమర్చు · ఉంచు         | always       |
@@ -686,6 +702,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |       ಕನ್ನಡ        |     when     |
 |----------|-------------------|--------------|
+|          | ಮಾಡು · ಮಾಡಿ           | always       |
 | SELECT   | ಆಯ್ಕೆ · ಆಯ್ಕೆಮಾಡು · ಆರಿಸು | always       |
 | FROM     | ಇಂದ · ನಿಂದ           | always       |
 | WHERE    | ಎಲ್ಲಿ               | always       |
@@ -726,7 +743,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | ಸತ್ಯ · ನಿಜ          | always       |
 | FALSE    | ಸುಳ್ಳು · ಅಸತ್ಯ · ತಪ್ಪು  | always       |
 | WITH     | ಜೊತೆ · ಸಹಿತ · ಜೊತೆಗೆ    | always       |
-| INSERT   | ತುಂಬು · ಒಳಸೇರಿಸು · ಹಾಕು   | always       |
+| INSERT   | ತುಂಬು · ಒಳಸೇರಿಸು · ಹಾಕು   | before_into  |
 | VALUES   | ಮೌಲ್ಯಗಳು · ಬೆಲೆಗಳು      | before_paren |
 | UPDATE   | ನವೀಕರಿಸು · ಬದಲಿಸು      | always       |
 | SET      | ಹೊಂದಿಸು · ಇಡು          | always       |
@@ -764,6 +781,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |          മലയാളം           |     when     |
 |----------|-------------------------|--------------|
+|          | ചെയ്യുക · ചെയ്യൂ                | always       |
 | SELECT   | തിരഞ്ഞെടുക്കുക · തിരഞ്ഞെടുക്കൂ · തെരഞ്ഞെടുക്കുക | always       |
 | FROM     | നിന്ന് · ഇൽനിന്ന്               | always       |
 | WHERE    | എവിടെ                     | always       |
@@ -804,7 +822,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | ശരി · സത്യം                 | always       |
 | FALSE    | തെറ്റ് · അസത്യം                | always       |
 | WITH     | കൂടെ · സഹിതം                | always       |
-| INSERT   | തിരുകുക · ഉൾപ്പെടുത്തുക           | always       |
+| INSERT   | തിരുകുക · ഉൾപ്പെടുത്തുക           | before_into  |
 | VALUES   | മൂല്യങ്ങൾ · വിലകൾ             | before_paren |
 | UPDATE   | പുതുക്കുക · മാറ്റുക              | always       |
 | SET      | സജ്ജമാക്കുക · വെക്കുക             | always       |
@@ -842,6 +860,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 
 |   SQL    |       ଓଡ଼ିଆ        |     when     |
 |----------|------------------|--------------|
+|          | କର · କରନ୍ତୁ         | always       |
 | SELECT   | ବାଛ · ବାଛନ୍ତୁ · ଚୟନ   | always       |
 | FROM     | ଠାରୁ · ରୁ           | always       |
 | WHERE    | ଯେଉଁଠି · ଯେଉଁଠାରେ       | always       |
@@ -882,7 +901,7 @@ Synonyms are separated by ` · `. The **when** column says where a word counts a
 | TRUE     | ସତ୍ୟ · ସତ          | always       |
 | FALSE    | ମିଥ୍ୟା · ଅସତ୍ୟ         | always       |
 | WITH     | ସହିତ · ସହ         | always       |
-| INSERT   | ଭର୍ତ୍ତି · ପୁରାଅ · ସନ୍ନିବେଶ  | always       |
+| INSERT   | ଭର୍ତ୍ତି · ପୁରାଅ · ସନ୍ନିବେଶ  | before_into  |
 | VALUES   | ମୂଲ୍ୟ · ମାନ          | before_paren |
 | UPDATE   | ଅଦ୍ୟତନ · ବଦଳାଅ      | always       |
 | SET      | ରଖ · ସ୍ଥିର          | always       |

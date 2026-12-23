@@ -127,7 +127,7 @@ static void BharatAddKeywordFunction(DataChunk &args, ExpressionState &state, Ve
 			auto rule_name = args.GetValue(2, row);
 			if (!bharatdb::TryParseRule(rule_name.ToString(), rule)) {
 				throw InvalidInputException("BharatDB: unknown keyword rule \"%s\" - expected one of always, "
-				                            "before_paren, before_by, type_name, at_start, object",
+				                            "before_paren, before_by, before_into, type_name, at_start, object",
 				                            rule_name.ToString());
 			}
 		}
