@@ -226,7 +226,8 @@ vector<Segment> SplitSegments(const string &text) {
 			if (!segments.empty()) {
 				auto &previous = segments.back();
 				backslash_escapes = previous.kind == SegmentKind::WORD && previous.length == 1 &&
-				                    previous.start + 1 == pos && (text[previous.start] == 'e' || text[previous.start] == 'E');
+				                    previous.start + 1 == pos &&
+				                    (text[previous.start] == 'e' || text[previous.start] == 'E');
 			}
 			pos = ScanQuoted(text, pos, '\'', backslash_escapes);
 			kind = SegmentKind::STRING;
@@ -321,12 +322,12 @@ string LastWordUpper(const string &sql) {
 //! ordinary SQL and is never touched.
 bool IsEnglishStatementStart(const string &word) {
 	static const char *const STARTERS[] = {
-	    "SELECT",   "WITH",     "FROM",       "VALUES",  "TABLE",   "INSERT",     "UPDATE",   "DELETE", "MERGE",
-	    "TRUNCATE", "CREATE",   "DROP",       "ALTER",   "COMMENT", "SHOW",       "DESCRIBE", "DESC",   "SUMMARIZE",
-	    "EXPLAIN",  "ANALYZE",  "VACUUM",     "CHECKPOINT", "FORCE", "PRAGMA",    "SET",      "RESET",  "CALL",
-	    "LOAD",     "INSTALL",  "ATTACH",     "DETACH",  "USE",     "COPY",       "EXPORT",   "IMPORT", "PIVOT",
-	    "UNPIVOT",  "PREPARE",  "EXECUTE",    "DEALLOCATE", "BEGIN", "START",     "COMMIT",   "END",    "ROLLBACK",
-	    "ABORT",    "GRANT",    "REVOKE"};
+	    "SELECT", "WITH",      "FROM",    "VALUES",  "TABLE",    "INSERT",     "UPDATE",  "DELETE",
+	    "MERGE",  "TRUNCATE",  "CREATE",  "DROP",    "ALTER",    "COMMENT",    "SHOW",    "DESCRIBE",
+	    "DESC",   "SUMMARIZE", "EXPLAIN", "ANALYZE", "VACUUM",   "CHECKPOINT", "FORCE",   "PRAGMA",
+	    "SET",    "RESET",     "CALL",    "LOAD",    "INSTALL",  "ATTACH",     "DETACH",  "USE",
+	    "COPY",   "EXPORT",    "IMPORT",  "PIVOT",   "UNPIVOT",  "PREPARE",    "EXECUTE", "DEALLOCATE",
+	    "BEGIN",  "START",     "COMMIT",  "END",     "ROLLBACK", "ABORT",      "GRANT",   "REVOKE"};
 	for (auto starter : STARTERS) {
 		if (StringUtil::CIEquals(word, starter)) {
 			return true;
@@ -597,8 +598,9 @@ private:
 		if (item.single && IsPunctuation(tokens[item.order[0]], ",")) {
 			return true;
 		}
-		return ItemMeans(item, {"AND", "OR", "AS", "SELECT", "GROUP", "ORDER", "GROUP BY", "ORDER BY", "HAVING", "LIMIT",
-		                        "OFFSET", "THEN", "ELSE", "END", "WHEN", "UNION", "INTERSECT", "EXCEPT", "RETURNING"});
+		return ItemMeans(item,
+		                 {"AND", "OR", "AS", "SELECT", "GROUP", "ORDER", "GROUP BY", "ORDER BY", "HAVING", "LIMIT",
+		                  "OFFSET", "THEN", "ELSE", "END", "WHEN", "UNION", "INTERSECT", "EXCEPT", "RETURNING"});
 	}
 
 	void Force(idx_t index, const char *sql) {
@@ -680,8 +682,8 @@ private:
 					continue;
 				}
 			}
-			if (i > 0 && i + 3 < size && IsOperand(item) && ItemMeans(items[i + 1], {"AND"}) && IsOperand(items[i + 2]) &&
-			    ItemMeans(items[i + 3], {"BETWEEN"})) {
+			if (i > 0 && i + 3 < size && IsOperand(item) && ItemMeans(items[i + 1], {"AND"}) &&
+			    IsOperand(items[i + 2]) && ItemMeans(items[i + 3], {"BETWEEN"})) {
 				auto end = read_tail(i + 4, negated);
 				if (IsBoundary(items, end)) {
 					if (negated) {
@@ -945,7 +947,9 @@ private:
 			return false;
 		}
 		auto anchor = items[verb].order[0];
-		auto is_comma = [&](const Item &item) { return item.single && IsPunctuation(tokens[item.order[0]], ","); };
+		auto is_comma = [&](const Item &item) {
+			return item.single && IsPunctuation(tokens[item.order[0]], ",");
+		};
 
 		vector<Item> distinct, columns, sources, joins;
 		vector<Item> clauses[7];
@@ -1118,8 +1122,8 @@ private:
 		}
 		for (auto &candidate : *candidates) {
 			bool starts = IsVerb(candidate.sql);
-			for (auto keyword : {"WITH", "EXPLAIN", "ANALYZE", "BEGIN", "COMMIT", "ROLLBACK", "USE", "TRUNCATE", "FROM",
-			                     "VALUES"}) {
+			for (auto keyword :
+			     {"WITH", "EXPLAIN", "ANALYZE", "BEGIN", "COMMIT", "ROLLBACK", "USE", "TRUNCATE", "FROM", "VALUES"}) {
 				starts = starts || candidate.sql == keyword;
 			}
 			if (starts && RuleApplies(candidate.rule, item.order[0], true)) {
@@ -1144,7 +1148,8 @@ private:
 		return true;
 	}
 
-	idx_t FindFirst(const vector<Item> &items, idx_t begin, idx_t end, std::initializer_list<const char *> keywords) const {
+	idx_t FindFirst(const vector<Item> &items, idx_t begin, idx_t end,
+	                std::initializer_list<const char *> keywords) const {
 		for (idx_t i = begin; i < end && i < items.size(); i++) {
 			if (ItemMeans(items[i], keywords)) {
 				return i;
@@ -1272,7 +1277,7 @@ private:
 		auto remove = FindFirst(items, 1, select, {"DELETE"});
 		if (remove < select) {
 			auto from = remove >= 2 && ItemMeans(items[remove - 1], {"FROM"}) ? remove - 1
-			                                                                : FindFirst(items, 1, remove, {"FROM"});
+			                                                                  : FindFirst(items, 1, remove, {"FROM"});
 			if (from < remove && (from + 1 == remove || remove == last)) {
 				result.push_back(items[remove]);
 				result.push_back(items[from]);
@@ -1375,10 +1380,10 @@ private:
 			return at_start || (index >= 2 && IsPunctuation(tokens[index - 1], "(") &&
 			                    KeywordIsOneOf(tokens[index - 2], {"FROM", "JOIN"}));
 		case KeywordRule::OBJECT:
-			return index > 0 && KeywordIsOneOf(tokens[index - 1],
-			                                   {"CREATE", "DROP", "ALTER", "REPLACE", "TEMPORARY", "TEMP", "UNIQUE",
-			                                    "TRUNCATE", "ADD", "RENAME", "SHOW", "DESCRIBE", "MATERIALIZED",
-			                                    "RECURSIVE", "ALL", "ATTACH", "DETACH"});
+			return index > 0 &&
+			       KeywordIsOneOf(tokens[index - 1], {"CREATE", "DROP", "ALTER", "REPLACE", "TEMPORARY", "TEMP",
+			                                          "UNIQUE", "TRUNCATE", "ADD", "RENAME", "SHOW", "DESCRIBE",
+			                                          "MATERIALIZED", "RECURSIVE", "ALL", "ATTACH", "DETACH"});
 		default:
 			return false;
 		}

@@ -172,8 +172,7 @@ static unique_ptr<FunctionData> BharatKeywordsBind(ClientContext &context, Table
 	return MakeBindData(input);
 }
 
-static unique_ptr<GlobalTableFunctionState> BharatKeywordsInit(ClientContext &context,
-                                                               TableFunctionInitInput &input) {
+static unique_ptr<GlobalTableFunctionState> BharatKeywordsInit(ClientContext &context, TableFunctionInitInput &input) {
 	auto result = make_uniq<BharatKeywordsState>();
 	result->entries = input.bind_data->Cast<BharatBindData>().translator->ListKeywords();
 	return std::move(result);
@@ -212,8 +211,7 @@ static unique_ptr<FunctionData> BharatLanguagesBind(ClientContext &context, Tabl
 	return MakeBindData(input);
 }
 
-static unique_ptr<GlobalTableFunctionState> BharatLanguagesInit(ClientContext &context,
-                                                                TableFunctionInitInput &input) {
+static unique_ptr<GlobalTableFunctionState> BharatLanguagesInit(ClientContext &context, TableFunctionInitInput &input) {
 	auto result = make_uniq<BharatLanguagesState>();
 	auto entries = input.bind_data->Cast<BharatBindData>().translator->ListKeywords();
 	for (auto &language : bharatdb::Languages()) {
