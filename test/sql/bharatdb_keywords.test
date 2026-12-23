@@ -1,0 +1,173 @@
+# name: test/sql/bharatdb_keywords.test
+# description: the keyword tables are consistent and can be changed at runtime
+# group: [sql]
+
+require bharatdb
+
+# languages that share a script share one dictionary: a word must not mean two things
+query TT
+SELECT word, rule FROM bharatdb_keywords() GROUP BY word, rule HAVING count(DISTINCT sql) > 1
+----
+
+# a word has one rule
+query T
+SELECT word FROM bharatdb_keywords() GROUP BY word HAVING count(DISTINCT rule) > 1
+----
+
+# no word is listed twice in a language
+query TT
+SELECT language_code, word FROM bharatdb_keywords() GROUP BY ALL HAVING count(*) > 1
+----
+
+# keywords are single words
+query T
+SELECT word FROM bharatdb_keywords() WHERE word LIKE '% %' OR word LIKE '%|%' OR word = ''
+----
+
+# every language has the words that make up everyday SQL
+query TI
+SELECT sql, count(DISTINCT language_code) AS languages FROM bharatdb_keywords()
+WHERE sql IN ('SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'AS', 'GROUP', 'ORDER', 'BY', 'HAVING', 'LIMIT', 'JOIN',
+              'ON', 'IN', 'IS', 'NULL', 'LIKE', 'BETWEEN', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'INSERT', 'VALUES',
+              'UPDATE', 'SET', 'DELETE', 'CREATE', 'TABLE', 'DROP', 'ALTER', 'INTEGER', 'VARCHAR', 'DATE', 'count',
+              'sum', 'avg', 'max', 'min')
+GROUP BY sql HAVING languages < 11
+----
+
+query TTTTT
+SELECT language, word, sql, rule, builtin FROM bharatdb_keywords() WHERE word IN ('चुनो', 'गिनती', 'समूह', 'पूर्णांक', 'तालिका', 'दिखाओ') ORDER BY sql
+----
+Hindi	समूह	GROUP	before_by	true
+Hindi	पूर्णांक	INTEGER	type_name	true
+Marathi	पूर्णांक	INTEGER	type_name	true
+Hindi	चुनो	SELECT	always	true
+Hindi	दिखाओ	SHOW	at_start	true
+Hindi	तालिका	TABLE	object	true
+Hindi	गिनती	count	before_paren	true
+
+# ---------------------------------------------------------------------------
+# custom keywords
+# ---------------------------------------------------------------------------
+statement error
+खोजो १
+----
+Parser Error
+
+query I
+SELECT bharatdb_add_keyword('खोजो', 'SELECT')
+----
+true
+
+query I
+खोजो १ + १
+----
+2
+
+query TTTTT
+SELECT language_code, language, sql, rule, builtin FROM bharatdb_keywords() WHERE word = 'खोजो'
+----
+custom	Custom	SELECT	always	false
+
+# one word can stand for two SQL keywords
+statement ok
+SELECT bharatdb_add_keyword('क्रमानुसार', 'ORDER BY')
+
+query I
+खोजो x से (चुनो २ उर्फ x संघ सभी चुनो १) क्रमानुसार x
+----
+1
+2
+
+# the rule can be given explicitly
+statement ok
+SELECT bharatdb_add_keyword('जोड़फल', 'sum', 'before_paren')
+
+query II
+खोजो जोड़फल(जोड़फल), गिनती(*) से (चुनो ४ उर्फ जोड़फल)
+----
+4	1
+
+# a keyword can be redefined ...
+query T
+SELECT bharatdb_translate('चुनो x से t सीमा ३')
+----
+SELECT x FROM t LIMIT 3
+
+statement ok
+SELECT bharatdb_add_keyword('सीमा', 'OFFSET')
+
+query T
+SELECT bharatdb_translate('चुनो x से t सीमा ३')
+----
+SELECT x FROM t OFFSET 3
+
+# ... or dropped, which frees the word for use as a name
+query I
+SELECT bharatdb_remove_keyword('सीमा')
+----
+true
+
+query T
+SELECT bharatdb_translate('चुनो सीमा से t')
+----
+SELECT सीमा FROM t
+
+query I
+SELECT bharatdb_remove_keyword('सीमा')
+----
+false
+
+query I
+SELECT count(*) FROM bharatdb_keywords() WHERE word = 'सीमा' AND language_code IN ('hi', 'sa')
+----
+0
+
+# romanised keywords work too; a statement that starts with one is treated as a BharatDB statement
+statement ok
+SELECT bharatdb_add_keyword('chuno', 'SELECT')
+
+statement ok
+SELECT bharatdb_add_keyword('se', 'FROM')
+
+query I
+CHUNO x + १ se (SELECT 41 AS x)
+----
+42
+
+# ... while statements that start with SQL stay untouched
+query I
+SELECT se FROM (SELECT 7 AS se)
+----
+7
+
+# bad input
+statement error
+SELECT bharatdb_add_keyword('दो शब्द', 'SELECT')
+----
+a keyword is a single word
+
+statement error
+SELECT bharatdb_add_keyword('१२३', 'SELECT')
+----
+is a number
+
+statement error
+SELECT bharatdb_add_keyword('शब्द', 'SELECT; DROP TABLE t')
+----
+is not a valid keyword target
+
+statement error
+SELECT bharatdb_add_keyword('शब्द', 'SELECT', 'sometimes')
+----
+unknown keyword rule
+
+# NULL in, NULL out - and nothing is added
+query I
+SELECT bharatdb_add_keyword('शब्द', NULL)
+----
+NULL
+
+query I
+SELECT count(*) FROM bharatdb_keywords() WHERE word = 'शब्द'
+----
+0

@@ -1,0 +1,395 @@
+# name: test/sql/bharatdb.test
+# description: BharatDB core behaviour, shown with Hindi
+# group: [sql]
+
+require bharatdb
+
+# loading the extension turns the parser hook on
+query I
+SELECT lower(current_setting('allow_parser_override_extension'))
+----
+fallback
+
+# ---------------------------------------------------------------------------
+# definitions and data changes
+# ---------------------------------------------------------------------------
+statement ok
+बनाओ तालिका कर्मचारी (आईडी पूर्णांक प्राथमिक कुंजी, नाम पाठ नहीं रिक्त, विभाग पाठ, वेतन दशमलव(10,2), जन्म दिनांक)
+
+statement ok
+डालो में कर्मचारी मान (१, 'राम', 'बिक्री', ५००००, '1990-01-15'), (२, 'सीता', 'तकनीक', ७५०००.५०, '1988-07-02'), (३, 'मोहन', 'तकनीक', ६००००, '1995-11-30'), (४, 'गीता', 'बिक्री', ४५०००, रिक्त)
+
+query ITTRT
+SELECT * FROM कर्मचारी ORDER BY आईडी
+----
+1	राम	बिक्री	50000.00	1990-01-15
+2	सीता	तकनीक	75000.50	1988-07-02
+3	मोहन	तकनीक	60000.00	1995-11-30
+4	गीता	बिक्री	45000.00	NULL
+
+# the column types are real DuckDB types
+query TT
+SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'कर्मचारी' ORDER BY ordinal_position
+----
+आईडी	INTEGER
+नाम	VARCHAR
+विभाग	VARCHAR
+वेतन	DECIMAL(10,2)
+जन्म	DATE
+
+# ---------------------------------------------------------------------------
+# queries
+# ---------------------------------------------------------------------------
+query TR
+चुनो नाम, वेतन से कर्मचारी जहाँ वेतन > ५५००० क्रम द्वारा वेतन घटते
+----
+सीता	75000.50
+मोहन	60000.00
+
+# जहां (anusvara) is the same word as जहाँ (chandrabindu)
+query T
+चुनें नाम से कर्मचारी जहां विभाग = 'बिक्री' और वेतन बीच ४०००० और ४७००० 
+----
+गीता
+
+query TIR
+चुनो विभाग, गिनती(*) उर्फ कुल, औसत(वेतन) उर्फ औसत_वेतन से कर्मचारी समूह द्वारा विभाग जिनमें गिनती(*) >= २ क्रम द्वारा विभाग
+----
+तकनीक	2	67500.25
+बिक्री	2	47500.0
+
+query T
+चुनो नाम से कर्मचारी जहाँ जन्म है रिक्त
+----
+गीता
+
+query T
+चुनो नाम से कर्मचारी जहाँ जन्म है नहीं रिक्त और नाम जैसा '%ता' क्रम द्वारा नाम
+----
+सीता
+
+query T
+चुनो नाम से कर्मचारी जहाँ आईडी में (१, ३) या नाम = 'गीता' क्रम द्वारा आईडी सीमा २ छोड़कर १
+----
+मोहन
+गीता
+
+query T
+चुनो विशिष्ट विभाग से कर्मचारी क्रम द्वारा विभाग आरोही
+----
+तकनीक
+बिक्री
+
+query TT
+चुनो नाम, दशा जब वेतन >= ६०००० तब 'उच्च' जब वेतन >= ५०००० तब 'मध्यम' अन्यथा 'निम्न' अंत उर्फ स्तर से कर्मचारी क्रम द्वारा आईडी
+----
+राम	मध्यम
+सीता	उच्च
+मोहन	उच्च
+गीता	निम्न
+
+query RRR
+चुनो अधिकतम(वेतन), न्यूनतम(वेतन), योग(वेतन) से कर्मचारी
+----
+75000.50	45000.00	230000.50
+
+# joins, sub-queries, CTEs and set operations
+statement ok
+बनाओ तालिका विभाग_सूची (विभाग पाठ, शहर पाठ)
+
+statement ok
+डालो में विभाग_सूची मान ('बिक्री', 'दिल्ली'), ('तकनीक', 'पुणे'), ('लेखा', 'मुंबई')
+
+query TT
+चुनो क.नाम, व.शहर से कर्मचारी उर्फ क आंतरिक जोड़ो विभाग_सूची उर्फ व पर क.विभाग = व.विभाग क्रम द्वारा क.आईडी
+----
+राम	दिल्ली
+सीता	पुणे
+मोहन	पुणे
+गीता	दिल्ली
+
+query TI
+चुनो व.विभाग, गिनती(क.आईडी) से विभाग_सूची उर्फ व बायाँ जोड़ो कर्मचारी उर्फ क पर क.विभाग = व.विभाग समूह द्वारा व.विभाग क्रम द्वारा व.विभाग
+----
+तकनीक	2
+बिक्री	2
+लेखा	0
+
+query T
+चुनो नाम से कर्मचारी जहाँ वेतन > (चुनो औसत(वेतन) से कर्मचारी) क्रम द्वारा नाम
+----
+मोहन
+सीता
+
+query T
+चुनो शहर से विभाग_सूची उर्फ व जहाँ नहीं मौजूद (चुनो १ से कर्मचारी उर्फ क जहाँ क.विभाग = व.विभाग)
+----
+मुंबई
+
+query TR
+सहित महंगे उर्फ (चुनो * से कर्मचारी जहाँ वेतन > ५५०००) चुनो नाम, वेतन से महंगे क्रम द्वारा वेतन
+----
+मोहन	60000.00
+सीता	75000.50
+
+query T
+चुनो विभाग से कर्मचारी संघ चुनो विभाग से विभाग_सूची क्रम द्वारा १
+----
+तकनीक
+बिक्री
+लेखा
+
+# window functions
+query TI
+चुनो नाम, rank() ऊपर (विभाजन द्वारा विभाग क्रम द्वारा वेतन घटते) उर्फ स्थान से कर्मचारी क्रम द्वारा आईडी
+----
+राम	1
+सीता	1
+मोहन	2
+गीता	2
+
+# casts: function style and operator style (text inside quotes is data and is never rewritten)
+query II
+चुनो रूपांतर('42' यथा पूर्णांक), '7'::पूर्णांक
+----
+42	7
+
+# update, delete, returning
+query I
+बदलो कर्मचारी रखो वेतन = वेतन + १००० जहाँ विभाग = 'बिक्री'
+----
+2
+
+query TR
+हटाओ से कर्मचारी जहाँ आईडी = ४ लौटाओ नाम, वेतन
+----
+गीता	46000.00
+
+statement ok
+डालो या प्रतिस्थापित में कर्मचारी मान (१, 'राम', 'बिक्री', ९९, रिक्त)
+
+query R
+चुनो वेतन से कर्मचारी जहाँ आईडी = १
+----
+99.00
+
+# views are stored as plain SQL, so they keep working without the extension
+statement ok
+बनाओ दृश्य तकनीकी उर्फ चुनो नाम से कर्मचारी जहाँ विभाग = 'तकनीक'
+
+query T
+चुनो * से तकनीकी क्रम द्वारा नाम
+----
+मोहन
+सीता
+
+query I
+SELECT sql LIKE 'CREATE VIEW%AS SELECT%FROM%WHERE%' AND sql NOT LIKE '%चुनो%' FROM duckdb_views() WHERE view_name = 'तकनीकी'
+----
+true
+
+statement ok
+सुधारो तालिका कर्मचारी शामिल स्तंभ सक्रिय बूलियन पूर्वनिर्धारित सत्य
+
+statement ok
+सुधारो तालिका कर्मचारी पुनर्नाम स्तंभ सक्रिय को चालू
+
+query TT
+चुनो नाम, चालू से कर्मचारी क्रम द्वारा आईडी
+----
+राम	true
+सीता	true
+मोहन	true
+
+query I
+चुनो गिनती(*) से (दिखाओ तालिकाएँ)
+----
+3
+
+statement ok
+वर्णन कर्मचारी
+
+statement ok
+समझाओ चुनो * से कर्मचारी
+
+statement ok
+आरंभ
+
+statement ok
+हटाओ से कर्मचारी
+
+statement ok
+वापस
+
+query I
+चुनो गिनती(*) से कर्मचारी
+----
+3
+
+statement ok
+गिराओ दृश्य तकनीकी
+
+statement ok
+गिराओ तालिका यदि मौजूद विभाग_सूची
+
+# ---------------------------------------------------------------------------
+# what is NOT touched
+# ---------------------------------------------------------------------------
+# strings, quoted identifiers and comments are copied as they are
+query T
+SELECT bharatdb_translate('चुनो ''चुनो से जहाँ'', "से", `और` /* से /* जहाँ */ और */ से t -- जहाँ')
+----
+SELECT 'चुनो से जहाँ', "से", `और` /* से /* जहाँ */ और */ FROM t -- जहाँ
+
+query T
+SELECT bharatdb_translate('चुनो $$से जहाँ$$, $क$ और $क$, E''या\''या'' से t')
+----
+SELECT $$से जहाँ$$, $क$ और $क$, E'या\'या' FROM t
+
+# a reserved word can be used as a name by quoting it
+query I
+चुनो "से" से (चुनो ५ उर्फ "से")
+----
+5
+
+# in a qualified name a word is always a name, but a function can still be called on a value
+query T
+SELECT bharatdb_translate('चुनो t.से, से.x, नाम.लंबाई() से से.t')
+----
+SELECT t.से, से.x, नाम.length() FROM से.t
+
+# a statement that starts with an English keyword is never rewritten,
+# so existing SQL keeps its meaning even when names look like keywords
+query T
+SELECT bharatdb_translate('SELECT समय, क्रम FROM t WHERE से = १')
+----
+SELECT समय, क्रम FROM t WHERE से = १
+
+statement ok
+CREATE TABLE घटनाएँ (समय TIME, दिनांक DATE, मान INTEGER, गिनती INTEGER, क्रम INTEGER, समूह VARCHAR)
+
+statement ok
+INSERT INTO घटनाएँ VALUES ('10:30:00', '2024-01-01', 7, 3, 1, 'अ')
+
+# ... and inside a Hindi statement, context decides: these words are only types / functions /
+# GROUP / ORDER where SQL expects one, everywhere else they stay ordinary names
+query TTIIIT
+चुनो समय, दिनांक, मान, गिनती, क्रम, समूह से घटनाएँ जहाँ मान में (७, ८) क्रम द्वारा क्रम, समूह
+----
+10:30:00	2024-01-01	7	3	1	अ
+
+query T
+SELECT bharatdb_translate('चुनो गिनती, गिनती(*), समूह से t समूह द्वारा समूह क्रम द्वारा क्रम')
+----
+SELECT गिनती, count(*), समूह FROM t GROUP BY समूह ORDER BY क्रम
+
+query T
+SELECT bharatdb_translate('बनाओ तालिका t (समय समय, दिनांक दिनांक, "मान" पूर्णांक, तालिका पाठ)')
+----
+CREATE TABLE t (समय TIME, दिनांक DATE, "मान" INTEGER, तालिका VARCHAR)
+
+query T
+SELECT bharatdb_translate('डालो में t (आईडी, मान) मान (१, २)')
+----
+INSERT INTO t (आईडी, मान) VALUES (1, 2)
+
+# ---------------------------------------------------------------------------
+# numbers, terminators, mixed English
+# ---------------------------------------------------------------------------
+query IR
+चुनो १२३ + ४, १०.५ * २
+----
+127	21.0
+
+# digits inside a name are part of the name
+query T
+SELECT bharatdb_translate('चुनो स्तंभ१, १२ से तालिका२')
+----
+SELECT स्तंभ१, 12 FROM तालिका२
+
+# the danda ends a statement
+query T
+SELECT bharatdb_translate('चुनो १। चुनो २॥')
+----
+SELECT 1; SELECT 2;
+
+# English keywords may be mixed into a statement that starts in Hindi
+query T
+चुनो नाम FROM कर्मचारी WHERE आईडी = २
+----
+सीता
+
+# several statements, only the Hindi one is rewritten
+query T
+SELECT bharatdb_translate('SELECT से FROM t; चुनो १ से t; SELECT और FROM t')
+----
+SELECT से FROM t; SELECT 1 FROM t; SELECT और FROM t
+
+# the two spellings of a nukta letter are the same word (ड़ as one codepoint or as ड + nukta)
+query T
+SELECT bharatdb_translate('चुनो * से t क्रम द्वारा x सीमा ५ ' || 'छो' || chr(2396) || 'कर २')
+----
+SELECT * FROM t ORDER BY x LIMIT 5 OFFSET 2
+
+query T
+SELECT bharatdb_translate('चुनो * से t क्रम द्वारा x सीमा ५ ' || 'छो' || chr(2337) || chr(2364) || 'कर २')
+----
+SELECT * FROM t ORDER BY x LIMIT 5 OFFSET 2
+
+# अनुवाद is bharatdb_translate under its Hindi name
+query T
+चुनो अनुवाद('चुनो नाम से कर्मचारी')
+----
+SELECT नाम FROM कर्मचारी
+
+# ---------------------------------------------------------------------------
+# errors
+# ---------------------------------------------------------------------------
+# a typo in a keyword: the error shows what the query was translated to
+statement error
+चुनो नाम सेे कर्मचारी
+----
+BharatDB translated the query to this SQL:
+
+statement error
+चुनो नाम से कर्मचारी जहाँ
+----
+Parser Error
+
+# errors that are not about syntax are DuckDB's own
+statement error
+चुनो नाम से अज्ञात_तालिका
+----
+Table with name अज्ञात_तालिका does not exist
+
+# plain SQL errors are untouched
+statement error
+SELEC 1
+----
+syntax error at or near "SELEC"
+
+# prepared statements
+statement ok
+PREPARE खोज AS SELECT नाम FROM कर्मचारी WHERE आईडी = $1
+
+query T
+EXECUTE खोज(3)
+----
+मोहन
+
+# switching the hook off switches BharatDB off
+statement ok
+SET allow_parser_override_extension = 'default'
+
+statement error
+चुनो १
+----
+Parser Error
+
+statement ok
+SET allow_parser_override_extension = 'fallback'
+
+query I
+चुनो १
+----
+1
