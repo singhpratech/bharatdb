@@ -1,5 +1,11 @@
 # BharatDB · भारतDB
 
+[![Build](https://github.com/singhpratech/bharatdb/actions/workflows/MainDistributionPipeline.yml/badge.svg)](https://github.com/singhpratech/bharatdb/actions/workflows/MainDistributionPipeline.yml)
+[![DuckDB v2.0.1](https://img.shields.io/badge/DuckDB-v2.0.1-FFF000?logo=duckdb&logoColor=black)](https://duckdb.org)
+[![Languages: 11](https://img.shields.io/badge/languages-11-FF9933)](#languages)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20WASM-138808)](https://github.com/singhpratech/bharatdb/actions/workflows/MainDistributionPipeline.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **Write DuckDB queries in Indian languages.**
 
 BharatDB is a [DuckDB](https://duckdb.org) extension. Load it and SQL can be written with Hindi,
